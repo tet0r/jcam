@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import Anthropic from "@anthropic-ai/sdk";
 import { COLLECTIONS, SOURCE, parseCollection } from "./resources.js";
+import { readDocx, pickTitle, titleKey, titleMatch } from "./docx.js";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -19,9 +20,10 @@ const REPO = "tet0r/jcam";
 const JCAM_PDF = y => `https://assets.cms.nalc.org/workplace-issues/body/${y}-JCAM.pdf`;
 
 const MB = 1024 * 1024;
-const LIMITS = { json: 2 * MB, doc: 512 * 1024, upload: 64 * MB, claude: 30 * MB, restore: 512 * MB, pdf: 200 * MB };
+const LIMITS = { json: 2 * MB, doc: 512 * 1024, docx: 25 * MB, upload: 64 * MB, claude: 30 * MB, restore: 512 * MB, pdf: 200 * MB };
 
 // Uploads are served back with these types only; anything else is served as a download.
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const INLINE_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "application/json", "text/plain"]);
 
 const CSP = [
@@ -97,6 +99,20 @@ export async function startServer({
   const blobId = id => /^[a-f0-9]{32}$/.test(id) ? id : null;
   const cleanType = t => { t = String(t || "").split(";")[0].trim().toLowerCase(); return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(t) ? t : "application/octet-stream"; };
   const cleanName = n => { try { n = decodeURIComponent(String(n || "")); } catch { n = ""; } return n.replace(/[\u0000-\u001f\u007f"\\/]/g, "_").slice(0, 200); };
+
+  // ---- grievance starters: duplicate check against those already stored ----
+  // identical text, then the same title words, then a near-identical title
+  const starterDup = (title, hash, exceptId) => {
+    let best = null;
+    const rank = { identical: 3, same: 2, similar: 1 };
+    for (const [k, v] of Object.entries(docs)) {
+      if (!k.startsWith("starters/") || k.split("/").length !== 2 || !isObj(v)) continue;
+      const id = k.slice(9); if (id === exceptId) continue;
+      const match = hash && v.hash === hash ? "identical" : titleMatch(title, v.title);
+      if (match && (!best || rank[match] > rank[best.match])) best = { match, existing: { id, title: v.title, name: v.name || "" } };
+    }
+    return best;
+  };
 
   // ---- backups: automatic snapshots of the document store ----
   const backupDir = path.join(dataDir, "backups");
@@ -290,6 +306,53 @@ export async function startServer({
         });
         if (req.method === "HEAD") return res.end();
         return fs.createReadStream(path.join(blobDir, id)).pipe(res);
+      }
+
+      // grievance starters: .docx uploads, parsed here, refused when the title duplicates one already stored
+      if (p === "/api/starters" && req.method === "POST") {
+        const mode = url.searchParams.get("mode") || "new"; // new | force (add despite a similar title) | replace
+        const replaceId = url.searchParams.get("id") || "";
+        if (!["new", "force", "replace"].includes(mode) || (mode === "replace" && !SEG.test(replaceId))) return send(res, 400, { code: "invalid_argument" });
+        if (mode === "replace" && !Object.hasOwn(docs, "starters/" + replaceId)) return send(res, 404, { code: "not_found", message: "The starter to replace is gone." });
+        const buf = await readBody(req, LIMITS.docx);
+        const name = cleanName(req.headers["x-filename"]);
+        let parsed; try { parsed = readDocx(buf); } catch (e) { return send(res, 400, { code: "invalid_argument", message: e.message || "Couldn't read that file." }); }
+        let title = cleanName(req.headers["x-title"]).trim() || pickTitle(parsed, name);
+        title = title.slice(0, 200);
+        const text = parsed.paras.map(x => x.text).join("\n\n").slice(0, 400000);
+        if (!text.trim()) return send(res, 400, { code: "invalid_argument", message: "That document has no text." });
+        const hash = sha(text.replace(/\s+/g, " ").trim().toLowerCase()).toString("hex");
+        const dup = starterDup(title, hash, mode === "replace" ? replaceId : "");
+        if (dup && !(mode === "force" && dup.match === "similar")) return send(res, 409, { code: "duplicate", title, ...dup });
+        const id = mode === "replace" ? replaceId : crypto.randomBytes(8).toString("hex");
+        const prev = docs["starters/" + id];
+        const file = crypto.randomBytes(16).toString("hex");
+        await fsp.writeFile(path.join(blobDir, file), buf, { mode: 0o600 });
+        await fsp.writeFile(path.join(blobDir, file + ".json"), JSON.stringify({ contentType: DOCX_TYPE, name: name || title + ".docx", size: buf.length, created: Date.now() }), { mode: 0o600 });
+        docs["starters/" + id] = { title, key: titleKey(title), hash, text, name, file, size: buf.length, created: prev ? prev.created : Date.now(), updated: Date.now() };
+        if (prev && prev.file && blobId(prev.file)) { await fsp.rm(path.join(blobDir, prev.file), { force: true }); await fsp.rm(path.join(blobDir, prev.file + ".json"), { force: true }); }
+        persist(); changed("starters/" + id);
+        return send(res, 200, { ok: true, id, title, replaced: !!prev });
+      }
+      const sm = p.match(/^\/api\/starters\/([a-f0-9]{16})(\/title)?$/);
+      if (sm) {
+        const key = "starters/" + sm[1], cur = docs[key];
+        if (!cur) return send(res, 404, { code: "not_found" });
+        if (sm[2] && req.method === "POST") {
+          const b = await readJson(req);
+          const title = isObj(b) && typeof b.title === "string" ? b.title.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) : "";
+          if (!title) return send(res, 400, { code: "invalid_argument", message: "Give it a title." });
+          const dup = starterDup(title, "", sm[1]);
+          if (dup && !(b.force && dup.match === "similar")) return send(res, 409, { code: "duplicate", title, ...dup });
+          docs[key] = { ...cur, title, key: titleKey(title), updated: Date.now() }; persist(); changed(key);
+          return send(res, 200, { ok: true });
+        }
+        if (!sm[2] && req.method === "DELETE") {
+          delete docs[key]; persist(); changed(key);
+          if (blobId(cur.file || "")) { await fsp.rm(path.join(blobDir, cur.file), { force: true }); await fsp.rm(path.join(blobDir, cur.file + ".json"), { force: true }); }
+          return send(res, 200, { ok: true });
+        }
+        return send(res, 405, { code: "invalid_argument" });
       }
 
       // backups

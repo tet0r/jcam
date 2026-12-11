@@ -4,7 +4,7 @@ RUN apk upgrade --no-cache
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY server/server.js server/resources.js ./
+COPY server/server.js server/resources.js server/docx.js ./
 COPY web /app/web
 # The JCAM text is never baked into the image; it is downloaded and parsed on first run.
 # App files stay owned by root (read-only for the app user); only /data is writable.

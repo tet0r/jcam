@@ -319,10 +319,10 @@ function jumpsFor(q) {
 function searchAll(q, { kind = "", ci = "" } = {}, limit = 300) {
   const { phrases, toks } = parseQ(q);
   if (!phrases.length && !toks.length) return [];
-  const docs = IX.docs.concat(lmouDocs, ...Object.values(MAN).map(M => M.ix.docs));
+  const docs = IX.docs.concat(lmouDocs, starterDocs, ...Object.values(MAN).map(M => M.ix.docs));
   const res = [];
   for (const d of docs) {
-    if (kind && (kind === "l" || kind === "m" ? d.src !== kind : kind.startsWith("m:") ? d.mk !== kind.slice(2) : d.src !== "j" || d.k !== kind)) continue;
+    if (kind && (kind === "l" || kind === "m" || kind === "s" ? d.src !== kind : kind.startsWith("m:") ? d.mk !== kind.slice(2) : d.src !== "j" || d.k !== kind)) continue;
     if (ci !== "" && (d.src !== "j" || d.ci !== +ci)) continue;
     let ok = true, score = 0;
     for (const p of phrases) { const n = d.lt.split(p).length - 1; if (!n) { ok = false; break; } score += 6 * n; }
@@ -351,6 +351,7 @@ function runSearch() {
   box.innerHTML = jumps.map(j => `<a class="res" href="#${j.h}"><b>${esc(j.t)}</b></a>`).join("") +
     `<p class="mute small">${res.length >= 300 ? "300+" : res.length} passage${res.length === 1 ? "" : "s"}</p>` +
     res.map(({ d }) => {
+      if (d.src === "s") return `<a class="res" href="#grievances" data-sid="${esc(d.sid)}"><div class="meta"><span class="tag l">Grievance starter</span><span>${esc(d.title)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
       if (d.src === "l") return `<a class="res" href="#lmou-${esc(d.lid)}" data-lp="${esc(d.lid)}:${d.pi}"><div class="meta"><span class="tag l">Local MOU</span><span>${esc(d.title)}</span><span>page ${d.pi + 1}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
       if (d.src === "m") { const M = MAN[d.mk], c = M.ed.chapters[d.ci], b = c.blocks[d.bi]; return `<a class="res" href="#m/${d.mk}/b${d.ci}-${d.bi}"><div class="meta"><span class="tag m">${esc(M.info.short)}</span><span>${esc(c.title)}${b.r ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`; }
       const c = ED.chapters[d.ci], b = c.blocks[d.bi];
@@ -361,7 +362,8 @@ function runSearch() {
   hlTerms = terms;
 }
 $("#sform").addEventListener("submit", e => { e.preventDefault(); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
-$("#fKind").addEventListener("change", runSearch); $("#fArt").addEventListener("change", runSearch);
+$("#fKind").addEventListener("change", runSearch);
+$("#sres").addEventListener("click", e => { const a = e.target.closest("[data-sid]"); if (a) { e.preventDefault(); openStarter(a.dataset.sid); } }); $("#fArt").addEventListener("change", runSearch);
 
 // ---------- persistence for private lists (grievances, saved) ----------
 function privateList(name, onChange) {
@@ -531,7 +533,7 @@ function renderGriev(fromRemote) {
   if (!g) {
     w.innerHTML = `<h2>Grievances</h2><p class="mute">Start from a template for a common violation, or a blank form. Drafts are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
       <div class="grid2"><div><h3>New grievance</h3><div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div></div>
-      <div><h3>Your drafts</h3><div class="list" id="glist">${gListHtml(list)}</div></div></div>`;
+      <div><h3>Your drafts</h3><div class="list" id="glist">${gListHtml(list)}</div></div></div>${startersHtml()}`;
     return;
   }
   const t = tplOf(g), dls = deadlines(g), pass = passagesFor(g);
@@ -564,6 +566,7 @@ function dlHtml(dls) { return dls.length ? dls.map(d => `<div class="${d.left < 
 $("#gwrap").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.tpl) { newGrievance(b.dataset.tpl); renderGriev(); return; }
+  if (b.dataset.st) { openStarter(b.dataset.st); return; }
   if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); return; }
   const g = GRV.items.get(gCur); if (!g) return;
   if (b.dataset.cite != null) { addCite(g, $("#gwrap")._pass[+b.dataset.cite]); renderGriev(); toast("Cited"); return; }
@@ -583,10 +586,140 @@ $("#gwrap").addEventListener("input", e => {
   if (f) { g[f] = e.target.value; GRV.put(g, 900); if (/^d/.test(f)) $("#gdl").innerHTML = dlHtml(deadlines(g)); const o = $("#gout"); if (o) o.textContent = assemble(g); }
   if (e.target.dataset.doc != null) { g.docs[+e.target.dataset.doc].done = e.target.checked; GRV.put(g, 400); const o = $("#gout"); if (o) o.textContent = assemble(g); }
 });
+$("#gwrap").addEventListener("change", e => { if (e.target.id === "stfile") { uploadStarters(e.target.files); e.target.value = ""; } });
+$("#gwrap").addEventListener("input", e => { if (e.target.id === "stq") { stQ = e.target.value; $("#stlist").innerHTML = starterListHtml(); } });
 $("#gwrap").addEventListener("change", e => { if (e.target.dataset.f === "status") { const g = GRV.items.get(gCur); g.status = e.target.value; GRV.put(g); } });
 
+// ---------- grievance starters (.docx uploads kept on the self-hosted server) ----------
+let starters = [], starterDocs = [], stQ = "";
+function rebuildStarterDocs() {
+  starterDocs = [];
+  for (const s of starters) {
+    let buf = "", pi = 0;
+    const flush = () => { if (buf) starterDocs.push({ src: "s", sid: s.id, title: s.title, pi: pi++, k: "s", t: buf, lt: buf.toLowerCase() }); buf = ""; };
+    for (const para of (s.text || "").split(/\n\n/)) { if (buf && buf.length + para.length > 1200) flush(); buf += (buf ? "\n" : "") + para; }
+    flush();
+  }
+}
+function startersAttach() {
+  if (!SH) return;
+  S.db.collection("starters").onSnapshot(snap => {
+    starters = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
+    rebuildStarterDocs();
+    if (view === "griev" && !gCur) { const l = $("#stlist"); if (l) { l.innerHTML = starterListHtml(); $("#stcount").textContent = starterCount(); } else renderGriev(); }
+  }, () => { });
+}
+const starterCount = () => `${starters.length} on the server`;
+function starterListHtml() {
+  const q = stQ.trim().toLowerCase();
+  const list = q ? starters.filter(s => s.title.toLowerCase().includes(q) || (s.text || "").toLowerCase().includes(q)) : starters;
+  if (!starters.length) return `<div class="empty">No starters yet. Upload your .docx grievance starters and they'll be kept on the server for everyone using it.</div>`;
+  if (!list.length) return `<div class="empty">No starters match.</div>`;
+  return list.map(s => `<button class="gitem" data-st="${esc(s.id)}"><b>${esc(s.title)}</b><span class="mute small">${s.title.toLowerCase().includes(q) || !q ? "" : "text match"}</span><span class="mute small">${esc(s.name || "")}</span><span class="mute small">${new Date(s.updated || s.created).toLocaleDateString()}</span></button>`).join("");
+}
+function startersHtml() {
+  if (!SH) return `<h3>Grievance starters</h3><p class="mute small">Uploading .docx grievance starters needs the self-hosted server or the desktop app.</p>`;
+  return `<div class="row" style="justify-content:space-between;align-items:baseline;margin-top:28px"><h3 style="margin:0">Grievance starters <span class="mute small" style="font-weight:400" id="stcount">${starterCount()}</span></h3>
+    <label class="btn pri">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label></div>
+    <p class="mute small">Choose as many as you like. The server reads each one and skips any whose title matches a starter it already has (same words in any order, ignoring case, punctuation and words like “grievance starter”, “copy” or “v2”), or whose text is identical. Starters are also searchable from Search.</p>
+    <input type="search" id="stq" placeholder="Filter starters" value="${esc(stQ)}" style="width:100%;margin-bottom:8px">
+    <div class="list" id="stlist">${starterListHtml()}</div>`;
+}
+const MATCH_TXT = { identical: "has the same text as", same: "has the same title as", similar: "has a title very like" };
+async function uploadStarter(file, mode = "new", id = "") {
+  const r = await shFetch(`api/starters?mode=${mode}${id ? "&id=" + encodeURIComponent(id) : ""}`, { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name || "") }, body: file });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 409) return { status: "dup", ...j };
+  if (!r.ok) return { status: "err", message: j.message || "Upload failed (HTTP " + r.status + ")" };
+  return { status: j.replaced ? "replaced" : "added", title: j.title };
+}
+async function uploadStarters(files) {
+  files = [...files]; if (!files.length) return;
+  const rows = files.map(f => ({ f, st: "wait" }));
+  const rowHtml = (x, i) => {
+    let msg = "", btns = "";
+    if (x.st === "wait") msg = `<span class="mute">waiting…</span>`;
+    else if (x.st === "busy") msg = `<span class="mute">reading…</span>`;
+    else if (x.st === "added") msg = `Added as “${esc(x.title)}”`;
+    else if (x.st === "replaced") msg = `Replaced with “${esc(x.title)}”`;
+    else if (x.st === "skipped") msg = `<span class="mute">Skipped</span>`;
+    else if (x.st === "err") msg = `<span style="color:var(--red,#c4302b)">${esc(x.message)}</span>`;
+    else if (x.st === "dup") {
+      msg = `<b>Duplicate:</b> “${esc(x.title)}” ${MATCH_TXT[x.match]} “${esc(x.existing.title)}”.`;
+      btns = `<button class="btn sm" data-skip="${i}">Skip</button><button class="btn sm" data-rep="${i}">Replace existing</button>${x.match === "similar" ? `<button class="btn sm" data-force="${i}">Add anyway</button>` : ""}`;
+    }
+    return `<div class="pass" style="font-family:inherit"><div class="meta"><b>${esc(x.f.name)}</b></div><div class="small">${msg}</div>${btns ? `<div class="row" style="margin-top:6px">${btns}</div>` : ""}</div>`;
+  };
+  const summary = () => { const c = k => rows.filter(x => x.st === k).length; return `${c("added")} added · ${c("replaced")} replaced · ${c("dup")} duplicate${c("dup") === 1 ? "" : "s"} to decide · ${c("skipped")} skipped · ${c("err")} failed`; };
+  const draw = () => { const b = $("#strows"); if (b) { b.innerHTML = rows.map(rowHtml).join(""); $("#stsum").textContent = summary(); } };
+  const run = async (i, mode, id) => { const x = rows[i]; x.st = "busy"; draw(); try { Object.assign(x, await uploadStarter(x.f, mode, id)); x.st = x.status; } catch (e) { x.st = "err"; x.message = "Upload failed"; } draw(); };
+  modal(`<h3>Uploading grievance starters</h3><p class="small" id="stsum"></p><div id="strows" style="max-height:60vh;overflow:auto"></div>
+    <div class="row" style="margin-top:10px"><button class="btn" data-skipall>Skip all duplicates</button><button class="btn pri" data-close>Done</button></div>`, c => {
+    c.addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.skip != null) { rows[+b.dataset.skip].st = "skipped"; draw(); }
+      if (b.dataset.rep != null) { const x = rows[+b.dataset.rep]; run(+b.dataset.rep, "replace", x.existing.id); }
+      if (b.dataset.force != null) run(+b.dataset.force, "force");
+      if (b.dataset.skipall != null) { rows.forEach(x => { if (x.st === "dup") x.st = "skipped"; }); draw(); }
+    });
+  });
+  draw();
+  for (let i = 0; i < rows.length; i++) {
+    const f = rows[i].f;
+    if (!/\.docx$/i.test(f.name)) { rows[i].st = "err"; rows[i].message = /\.doc$/i.test(f.name) ? "Old .doc file: open it in Word and save it as .docx." : "Not a .docx file."; draw(); continue; }
+    await run(i, "new");
+  }
+}
+function starterSections(text) { // split a starter into grievance fields where it has headings like "Issue:" or "Remedy"
+  const map = [[/^(statement of (the )?)?issues?( statement)?$/i, "issue"], [/^(statement of )?facts?$|^background$/i, "facts"], [/^(union('s)? )?(contentions?|arguments?|position)$/i, "contentions"], [/^(remedy|remedies|corrective action|remedy requested|requested remedy)( requested)?$/i, "remedy"]];
+  const out = {}; let curF = null, hits = 0;
+  for (const para of text.split(/\n\n/)) {
+    const m = para.match(/^([A-Za-z' ]{3,40}?)\s*[:.\-–—]?\s*(?:\n|$|:\s*(.*))/s);
+    const head = m && map.find(([re]) => re.test(m[1].trim()));
+    if (head) { curF = head[1]; hits++; const rest = para.slice(m[0].length - (m[3] || "").length).trim(); out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + (m[3] != null ? rest : para.replace(/^[^\n]*\n?/, "")).trim(); continue; }
+    if (curF) out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + para;
+  }
+  for (const k in out) out[k] = out[k].trim();
+  return hits ? out : { contentions: text };
+}
+function grievanceFromStarter(s) {
+  const g = newGrievance("blank"), sec = starterSections(s.text || "");
+  g.title = s.title; g.starter = s.id;
+  for (const k of ["issue", "facts", "contentions", "remedy"]) if (sec[k]) g[k] = sec[k];
+  g.notes = `Started from grievance starter “${s.title}”. Change every fact and name to fit this case.`;
+  GRV.put(g); return g;
+}
+function openStarter(id) {
+  const s = starters.find(x => x.id === id); if (!s) { toast("That starter is gone"); return; }
+  modal(`<h3 style="margin-bottom:4px">${esc(s.title)}</h3><p class="mute small" style="margin-top:0">${esc(s.name || "")} · added ${new Date(s.created).toLocaleDateString()}${s.updated && s.updated !== s.created ? ` · updated ${new Date(s.updated).toLocaleDateString()}` : ""}</p>
+    <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:15px/1.5 'Source Serif 4',Georgia,serif;border:1px solid var(--line);border-radius:8px;padding:12px">${esc(s.text || "")}</div>
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}<button class="btn" data-ren>Rename</button><button class="btn" data-del>Delete from server</button><button class="btn" data-close>Close</button></div>`, c => {
+    c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); gCur = g.id; LS.set("jcam.gCur", gCur); if (location.hash !== "#grievances") location.hash = "grievances"; else renderGriev(); toast("Draft started from the starter"); };
+    c.querySelector("[data-cp]").onclick = () => copy(s.text || "");
+    c.querySelector("[data-ren]").onclick = () => renameStarter(s);
+    c.querySelector("[data-del]").onclick = () => modal(`<h3>Delete “${esc(s.title)}” from the server?</h3><p>This removes the starter and its stored .docx for everyone using this server. Drafts already started from it are kept. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = async () => {
+      const r = await shFetch("api/starters/" + encodeURIComponent(s.id), { method: "DELETE" }).catch(() => null);
+      if (!r || !r.ok) { toast("Couldn't delete it"); return; }
+      starters = starters.filter(x => x.id !== s.id); rebuildStarterDocs(); closeModal(); toast("Deleted"); if (view === "griev") renderGriev();
+    });
+  });
+}
+function renameStarter(s) {
+  modal(`<h3>Rename starter</h3><input type="text" id="stt" value="${esc(s.title)}" style="width:100%" autofocus><p class="small" id="stmsg"></p><div class="row"><button class="btn pri" data-ok>Save</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    let force = false;
+    c.querySelector("[data-ok]").onclick = async () => {
+      const title = c.querySelector("#stt").value.trim(); if (!title) return;
+      const r = await shFetch(`api/starters/${encodeURIComponent(s.id)}/title`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, force }) }).catch(() => null);
+      const j = r ? await r.json().catch(() => ({})) : {};
+      if (r && r.status === 409) { c.querySelector("#stmsg").innerHTML = `That ${MATCH_TXT[j.match].replace("has the same text as", "matches")} “${esc(j.existing.title)}”.${j.match === "similar" ? " Press Save again to keep it anyway." : " Pick a different title."}`; force = j.match === "similar"; return; }
+      if (!r || !r.ok) { c.querySelector("#stmsg").textContent = j.message || "Couldn't rename it."; return; }
+      s.title = title; closeModal(); toast("Renamed");
+    };
+  });
+}
+
 function passagesForAi(q, n = 8) {
-  return searchAll(q, {}, n + 4).filter(({ d }) => d.src !== "j" || ED.chapters[d.ci].kind !== "index").slice(0, n).map(({ d }) => {
+  return searchAll(q, {}, n + 4).filter(({ d }) => d.src !== "s" && (d.src !== "j" || ED.chapters[d.ci].kind !== "index")).slice(0, n).map(({ d }) => {
     if (d.src === "l") return { source: "Local MOU: " + d.title, page: d.pi + 1, text: d.t.slice(0, 900) };
     if (d.src === "m") { const M = MAN[d.mk], b = M.ed.chapters[d.ci].blocks[d.bi]; return { source: manEdLabel(d.mk) + " — " + M.info.title, page: b.pg, section: b.r || "", type: "USPS handbook / manual", text: d.t.slice(0, 900) }; }
     const c = ED.chapters[d.ci], b = c.blocks[d.bi];
@@ -1285,7 +1418,7 @@ async function connect(local) {
       const base = db.doc("data/users/" + S.uid + "/lists");
       GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved"));
     }
-    lmouCloudAttach();
+    lmouCloudAttach(); startersAttach();
     let manFirst = true; // manuals added or removed elsewhere show up here
     db.collection("manuals").onSnapshot(snap => { if (snap.metadata.fromCache) return; if (manFirst && local) { manFirst = false; return; } manFirst = false; loadManuals(); }, () => { });
     db.collection("editions").onSnapshot(snap => {

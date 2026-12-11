@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "pdfjs-dist": "4.10.38"
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "electron": "^45.7.0",

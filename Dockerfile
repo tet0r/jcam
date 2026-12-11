@@ -1,9 +1,17 @@
+# Dependencies are plain JavaScript, so they are installed once on the build machine's own
+# platform and copied into every architecture's image: npm never runs under emulation.
+# (The only native package, pdf.js's optional canvas add-on, isn't used by the server.)
+FROM --platform=$BUILDPLATFORM node:22-alpine AS deps
+WORKDIR /deps
+COPY server/package.json server/package-lock.json ./
+RUN npm ci --omit=dev --omit=optional --ignore-scripts && npm cache clean --force
+
 FROM node:22-alpine
 ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0 JCAM_DATA=/data JCAM_WEB=/app/web JCAM_FLAVOR=docker
 RUN apk upgrade --no-cache
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY --from=deps /deps/node_modules ./node_modules
 COPY server/server.js server/resources.js server/docx.js ./
 COPY web /app/web
 # The JCAM text is never baked into the image; it is downloaded and parsed on first run.

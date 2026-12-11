@@ -1,7 +1,7 @@
 {
   "name": "jcam-reader-desktop",
   "productName": "JCAM Reader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "JCAM Reader & Grievance Helper — desktop app",
   "main": "main.cjs",
   "private": true,
@@ -24,6 +24,15 @@
     "appId": "io.github.tet0r.jcamreader",
     "productName": "JCAM Reader",
     "files": ["main.cjs", "app/**", "node_modules/**", "package.json"],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
     "win": { "target": ["portable", "nsis"] },
     "portable": { "artifactName": "JCAM-Reader-${version}-portable.exe" },
     "nsis": { "artifactName": "JCAM-Reader-${version}-setup.exe", "oneClick": false, "allowToChangeInstallationDirectory": true },

@@ -3,19 +3,22 @@
 
 export async function detectSelfhost() {
   try {
-    const r = await fetch("api/health", { cache: "no-store" });
+    const r = await shFetch("api/health", { cache: "no-store" });
     if (!r.ok) return null;
     const j = await r.json();
     return j && j.selfhost ? j : null;
   } catch { return null; }
 }
 
+// Every API call carries X-JCAM: 1; the server refuses API calls without it (blocks cross-site requests).
+export function shFetch(url, opts = {}) { return fetch(url, { ...opts, headers: { ...(opts.headers || {}), "X-JCAM": "1" } }); }
+
 const enc = encodeURIComponent;
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 const META = { fromCache: false, hasPendingWrites: false };
 
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const r = await shFetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw { code: j.code || (r.status === 429 ? "rate_limited" : "unavailable"), message: j.message || "HTTP " + r.status };
   return j;
@@ -25,7 +28,7 @@ export function makeCaps(health) {
   const listeners = new Set();
   try {
     const es = new EventSource("api/events");
-    es.onmessage = e => { let p; try { p = JSON.parse(e.data).path; } catch { return; } for (const l of listeners) if (l.match(p)) l.fire(); };
+    es.onmessage = e => { let p; try { p = JSON.parse(e.data).path; } catch { return; } for (const l of listeners) if (p === "*" || l.match(p)) l.fire(); };
   } catch { }
   const snapDoc = (id, j) => ({ id, exists: !!j.exists, data: () => j.data, metadata: META });
 
@@ -77,7 +80,7 @@ export function makeCaps(health) {
     } else messages = input.map(m => ({ role: m.role, content: m.content }));
     const tools = (opts.tools || []).map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema || { type: "object", properties: {} } }));
     for (let turn = 0; turn < 10; turn++) {
-      const r = await fetch("api/claude", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages, tools }), signal: opts.signal });
+      const r = await shFetch("api/claude", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages, tools }), signal: opts.signal });
       const msg = await r.json().catch(() => ({}));
       if (!r.ok) throw { code: msg.code || "unavailable", message: msg.message || "HTTP " + r.status };
       if (msg.stop_reason === "refusal") throw { code: "refused", message: "Claude declined this request." };
@@ -112,7 +115,7 @@ export function makeCaps(health) {
     user: { id: async () => "local", canEdit: async () => true, isOwner: async () => true, can: async () => true },
     assets: {
       upload: async blob => {
-        const r = await fetch("api/assets", { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream", "X-Filename": enc(blob.name || "") }, body: blob });
+        const r = await shFetch("api/assets", { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream", "X-Filename": enc(blob.name || "") }, body: blob });
         if (!r.ok) throw { code: "unavailable", message: "Upload failed" };
         return r.json();
       },

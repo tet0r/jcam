@@ -1,6 +1,7 @@
 // JCAM Reader desktop app: runs the same server as the Docker image on 127.0.0.1 and shows it in a window.
-const { app, BrowserWindow, shell, Menu } = require("electron");
+const { app, BrowserWindow, shell, Menu, session } = require("electron");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 
 // Portable build: keep data next to the .exe so the app can live on a USB stick.
@@ -10,12 +11,20 @@ function dataDir() {
   return path.join(app.getPath("userData"), "data");
 }
 
+// Only https links to these sites are opened in the system browser; anything else is ignored.
+const EXTERNAL_OK = /^https:\/\/([a-z0-9-]+\.)*(nalc\.org|github\.com|anthropic\.com|claude\.com|usps\.com)(\/|$)/i;
+const openExternal = u => { if (EXTERNAL_OK.test(u)) shell.openExternal(u); };
+
 let origin = "";
 async function boot() {
+  // A fresh secret each launch. The window sends it as a cookie; other programs on this computer
+  // and web pages in other browsers don't have it, so they can't use the app's local server.
+  const token = crypto.randomBytes(32).toString("hex");
   const appDir = path.join(__dirname, "app");
   const { startServer } = await import(pathToFileURL(path.join(appDir, "server", "server.js")).href);
-  const { port } = await startServer({ port: 0, host: "127.0.0.1", dataDir: dataDir(), webDir: path.join(appDir, "web"), password: "" });
+  const { port } = await startServer({ port: 0, host: "127.0.0.1", dataDir: dataDir(), webDir: path.join(appDir, "web"), password: "", token, flavor: "desktop" });
   origin = `http://127.0.0.1:${port}`;
+  await session.defaultSession.cookies.set({ url: origin, name: "jcam_t", value: token, httpOnly: true, sameSite: "strict" });
   createWindow(origin + "/");
 }
 
@@ -24,14 +33,15 @@ function createWindow(url) {
     width: 1280, height: 860, minWidth: 360, minHeight: 480,
     title: "JCAM Reader",
     autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true }
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: true, webviewTag: false, navigateOnDragDrop: false }
   });
   win.webContents.setWindowOpenHandler(({ url: u }) => {
-    if (u.startsWith(origin + "/")) return { action: "allow" }; // e.g. an LMOU original opened in its own window
-    if (/^https:\/\//.test(u)) shell.openExternal(u);
+    if (u.startsWith(origin + "/_blob/")) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } }; // an LMOU original
+    openExternal(u);
     return { action: "deny" };
   });
-  win.webContents.on("will-navigate", (e, u) => { if (!u.startsWith(origin + "/")) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u); } });
+  win.webContents.on("will-navigate", (e, u) => { if (!u.startsWith(origin + "/")) { e.preventDefault(); openExternal(u); } });
+  win.webContents.on("will-attach-webview", e => e.preventDefault());
   win.loadURL(url);
   return win;
 }
@@ -39,7 +49,11 @@ function createWindow(url) {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on("web-contents-created", (_e, wc) => { wc.on("will-redirect", (e, u) => { if (origin && !u.startsWith(origin + "/")) e.preventDefault(); }); });
   app.whenReady().then(() => {
+    // The app needs no camera, microphone, location, notifications or other device access.
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "clipboard-sanitized-write"));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "clipboard-sanitized-write");
     if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     boot().catch(err => { console.error(err); app.quit(); });
   });

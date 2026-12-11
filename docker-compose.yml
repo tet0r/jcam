@@ -3,17 +3,31 @@ services:
     image: ghcr.io/tet0r/jcam:latest
     # build: .            # or build from this repository instead of pulling
     ports:
-      - "8080:8080"
+      # Only this computer can reach it. To use it from other devices, set JCAM_PASSWORD
+      # and change this to "8080:8080" (better: put it behind a reverse proxy with HTTPS).
+      - "127.0.0.1:8080:8080"
     volumes:
       - jcam-data:/data
     environment:
+      # Strongly recommended whenever other devices can reach the server (any username works).
+      JCAM_PASSWORD: ${JCAM_PASSWORD:-}
       # Optional: turns on grievance drafting and photo transcription.
       # You can also paste a key in the app under Settings.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # Optional: require a password (any username) — recommended if reachable beyond your own network.
-      JCAM_PASSWORD: ${JCAM_PASSWORD:-}
-      # Optional: Claude model used for drafting.
+      # Optional: answer only to these host names (with port if not 80/443), e.g. jcam.example.org
+      # JCAM_ALLOWED_HOSTS: jcam.example.org
+      # Optional: turn off the check for new app versions and JCAM editions.
+      # JCAM_UPDATE_CHECK: "off"
       # JCAM_MODEL: claude-opus-5-5
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 200
     restart: unless-stopped
 
 volumes:

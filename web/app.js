@@ -1,6 +1,6 @@
 import { TEMPLATES, TIME_LIMITS } from "./templates.js";
 import { parseJcam, editionTitleFromDoc } from "./parser.js";
-import { detectSelfhost, makeCaps } from "./selfhost.js";
+import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
 
 {
 // ---------- theme: light / dark / system ----------
@@ -100,7 +100,7 @@ function renderRail() {
     const tMatch = !f || (chLabel(c) + " " + c.title).toLowerCase().includes(f);
     const subM = f ? subs.filter(s => s.t.toLowerCase().includes(f)) : [];
     if (!tMatch && !subM.length) return;
-    out.push(`<a class="ch${i === curCh ? " on" : ""}" href="#${c.id}"><span>${c.num ? esc(c.num) : "·"}</span><span>${esc(c.title)}</span></a>`);
+    out.push(`<a class="ch${i === curCh ? " on" : ""}" href="#${esc(c.id)}"><span>${c.num ? esc(c.num) : "·"}</span><span>${esc(c.title)}</span></a>`);
     const show = f ? subM : (i === curCh ? subs : []);
     if (show.length) out.push(`<div class="subs">${show.slice(0, 250).map(s => `<a class="l${s.l}" href="#${esc(s.id)}">${esc(s.t)}</a>`).join("")}</div>`);
   });
@@ -690,11 +690,14 @@ function renderEd() {
   <h3>When a new JCAM comes out</h3>
   <ol class="small" style="max-width:62ch;padding-left:20px"><li>${SH ? "Paste the link to the new PDF on nalc.org below, or download it and choose the file." : "Download the new JCAM PDF from the union's website."}</li><li>It is read on your device, usually in under a minute.</li><li>Look over the list of what changed, then switch to it${S.db && S.assets ? " for everyone who uses this page" : ""}.</li></ol>
   <p class="small mute" style="max-width:62ch">Saved passages and grievance citations keep the edition they came from, so older grievances still quote the text that applied at the time.</p>
-  ${canAdmin ? `<div class="card">${SH ? `<div class="row" style="margin-bottom:10px"><input type="text" id="edurl" value="${esc(OFFICIAL_PDF)}" aria-label="JCAM PDF link" style="flex:1;min-width:240px"><button class="btn pri" data-a="fetchpdf">Download and read</button></div><p class="small mute" style="margin:0 0 8px">or choose a file:</p>` : ""}<input type="file" id="edfile" accept="application/pdf"><div class="prog" style="margin-top:10px"><i id="edbar"></i></div><p class="small mute" id="edmsg"></p><div id="edres"></div></div>` : `<p class="mute small">Only editors of this page can add editions.</p>`}
+  ${canAdmin ? `<div class="card">${SH ? `<div class="row" style="margin-bottom:10px"><input type="text" id="edurl" value="${esc(pendingPdfUrl || OFFICIAL_PDF)}" aria-label="JCAM PDF link" style="flex:1;min-width:240px"><button class="btn pri" data-a="fetchpdf">Download and read</button></div><p class="small mute" style="margin:0 0 8px">or choose a file:</p>` : ""}<input type="file" id="edfile" accept="application/pdf"><div class="prog" style="margin-top:10px"><i id="edbar"></i></div><p class="small mute" id="edmsg"></p><div id="edres"></div></div>` : `<p class="mute small">Only editors of this page can add editions.</p>`}
   <h3>Available editions</h3><div class="list">
     ${S.builtinOk ? `<div class="gitem"><b>Built-in edition</b><button class="btn sm" data-use="builtin" ${EDKEY === "builtin" ? "disabled" : ""}>Use</button></div>` : ""}
     ${edList.map(x => `<div class="gitem"><b>${esc(x.title)}</b><span class="row">${canAdmin ? `<button class="btn sm" data-use="${esc(x.id)}" ${EDKEY === x.id ? "disabled" : ""}>Use</button><button class="btn sm" data-edel="${esc(x.id)}">Remove</button>` : ""}</span><span class="mute small">${esc(x.built || "")} · ${x.where === "device" ? "this device only" : "shared"}</span></div>`).join("")}
-  </div>`;
+  </div>
+  <h3>Backup</h3>${backupHtml()}
+  ${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">JCAM Reader ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
+  if (SH) { loadSnapshots(); if (SH.health.updateCheck) getUpdates().then(u => { const m = $("#updmsg"); if (m) m.innerHTML = updText(u); }); }
 }
 async function importPdf(file, source = "") {
   const bar = $("#edbar"), msg = $("#edmsg"), res = $("#edres");
@@ -727,7 +730,7 @@ $("#v-ed").addEventListener("click", async e => {
   if (b.dataset.a === "fetchpdf") {
     const u = $("#edurl").value.trim(); b.disabled = true; $("#edmsg").textContent = "Downloading…";
     try {
-      const r = await fetch("api/fetch-pdf?url=" + encodeURIComponent(u));
+      const r = await shFetch("api/fetch-pdf?url=" + encodeURIComponent(u));
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "HTTP " + r.status); }
       await importPdf(await r.blob(), u);
     } catch (err) { $("#edmsg").textContent = "Couldn't download: " + (err.message || err); }
@@ -737,9 +740,9 @@ $("#v-ed").addEventListener("click", async e => {
     const key = b.dataset.a === "clearkey" ? "" : $("#apikey").value.trim();
     if (b.dataset.a === "savekey" && !key) return;
     try {
-      const r = await fetch("api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: key }) });
+      const r = await shFetch("api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: key }) });
       const j = await r.json();
-      const h = await (await fetch("api/health", { cache: "no-store" })).json();
+      const h = await (await shFetch("api/health", { cache: "no-store" })).json();
       SH = makeCaps(h); S.sample = SH.sample; S.sampleImages = !!SH.sample;
       toast(j.ai ? "Claude drafting is on" : "Key removed"); renderEd();
     } catch (err) { toast("Couldn't save the key"); }
@@ -786,6 +789,119 @@ async function loadEditionRecord(x) {
 async function loadBuiltin(onProg) {
   const ed = await fetchJson("editions/jcam-2025-12.json", onProg);
   EDKEY = "builtin"; prepare(ed); refreshSavedKeys(); if (view) route();
+}
+
+// ---------- backup ----------
+function backupHtml() {
+  if (SH) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. Your API key is never included. Keep backups somewhere safe: they contain grievance details.</p>
+    <div class="row"><button class="btn pri" data-a="bkdown">Download a full backup</button><label class="btn">Restore from a file…<input type="file" id="bkfile" accept=".json,application/json" hidden></label></div>
+    <p class="small mute" style="margin:14px 0 6px">Snapshots of your text (not uploaded files) are taken automatically each day and before every restore; the newest 30 are kept.</p>
+    <div id="bksnaps" class="small mute">Loading…</div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-a="bksnap">Take a snapshot now</button></div></div>`;
+  return `<div class="card"><p class="small" style="margin-top:0">Download your grievances and saved passages${S.db ? "" : " and local MOUs"} as a file, to keep a copy or move them to another device.</p>
+    <div class="row"><button class="btn pri" data-a="mydown">Download my data</button><label class="btn">Import a file…<input type="file" id="myfile" accept=".json,application/json" hidden></label></div></div>`;
+}
+async function loadSnapshots() {
+  const box = $("#bksnaps"); if (!box) return;
+  try {
+    const r = await shFetch("api/backups"); const list = await r.json();
+    box.innerHTML = list.length ? `<div class="list">${list.slice(0, 30).map(x => `<div class="gitem"><b>${esc(new Date(x.created).toLocaleString())}</b><span class="row"><button class="btn sm" data-bkr="${esc(x.name)}">Restore</button></span><span class="mute small">${esc((/-([a-z]+)\.json$/.exec(x.name) || [])[1] || "")} · ${Math.max(1, Math.round(x.size / 1024))} KB</span></div>`).join("")}</div>` : "No snapshots yet.";
+  } catch (e) { box.textContent = "Couldn't list snapshots."; }
+}
+function saveFile(filename, data) {
+  if (S.downloads) return S.downloads.save({ filename, data });
+  const b = data instanceof Blob ? data : new Blob([data], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function confirmRestore(text, go) {
+  modal(`<h3>Restore this backup?</h3><p>${text}</p><p class="small mute">A snapshot of what's here now is taken first, so you can undo this under Backup.</p><div class="row"><button class="btn pri" data-yes>Restore</button><button class="btn" data-close>Cancel</button></div>`,
+    c => c.querySelector("[data-yes]").onclick = async () => { c.querySelector("[data-yes]").disabled = true; try { await go(); closeModal(); toast("Restored"); setTimeout(() => location.reload(), 600); } catch (err) { closeModal(); toast("Restore failed: " + (err.message || err)); } });
+}
+async function restoreFile(file) {
+  if (file.size > 512 * 1048576) { toast("That file is too large to restore here."); return; }
+  const text = await file.text(); let b;
+  try { b = JSON.parse(text); } catch (e) { toast("That isn't a backup file."); return; }
+  if (b && b.format === "jcam-backup" && SH) {
+    confirmRestore(`Everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"} will be replaced with the backup from ${esc(new Date(b.created).toLocaleString())} (${Object.keys(b.docs || {}).length} records, ${Object.keys(b.blobs || {}).length} files).`, async () => {
+      const r = await shFetch("api/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.message || "HTTP " + r.status);
+    });
+    return;
+  }
+  if (b && b.format === "jcam-personal") {
+    let n = 0;
+    const merge = (L, arr) => { for (const it of Array.isArray(arr) ? arr : []) { if (!it || typeof it.id !== "string") continue; const mine = L.items.get(it.id); if (!mine || (it.updated || 0) > (mine.updated || 0)) { L.put({ ...it }); n++; } } };
+    merge(GRV, b.griev); merge(SAVED, b.saved);
+    if (!S.db && !SH && b.lmous && Array.isArray(b.lmous.lmous)) { for (const l of b.lmous.lmous) if (l && typeof l.id === "string" && !lmous.some(x => x.id === l.id)) { lmous.push(l); lmouPages[l.id] = (b.lmous.lmouPages || {})[l.id] || []; n++; } lmouLocalSave(); rebuildLmouDocs(); }
+    refreshSavedKeys(); toast(n ? `Imported ${n} item${n === 1 ? "" : "s"}` : "Nothing new to import"); return;
+  }
+  toast(b && b.format === "jcam-backup" ? "Full backups can only be restored in the self-hosted or desktop app." : "That isn't a JCAM Reader backup file.");
+}
+$("#v-ed").addEventListener("change", e => {
+  if ((e.target.id === "bkfile" || e.target.id === "myfile") && e.target.files[0]) { restoreFile(e.target.files[0]); e.target.value = ""; }
+});
+$("#v-ed").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const day = new Date().toISOString().slice(0, 10);
+  if (b.dataset.a === "bkdown") {
+    b.disabled = true; toast("Preparing the backup…");
+    try { const r = await shFetch("api/backup"); if (!r.ok) throw new Error("HTTP " + r.status); saveFile(`jcam-backup-${day}.json`, await r.blob()); }
+    catch (err) { toast("Backup failed: " + (err.message || err)); }
+    b.disabled = false;
+  }
+  if (b.dataset.a === "bksnap") { const r = await shFetch("api/backups", { method: "POST" }); toast(r.ok ? "Snapshot saved" : "Snapshot failed"); loadSnapshots(); }
+  if (b.dataset.bkr) {
+    const name = b.dataset.bkr;
+    confirmRestore("Grievances, saved passages, local MOU text and edition settings will go back to this snapshot. Uploaded files are not changed.", async () => {
+      const r = await shFetch("api/backups/restore?name=" + encodeURIComponent(name), { method: "POST" }); if (!r.ok) throw new Error("HTTP " + r.status);
+    });
+  }
+  if (b.dataset.a === "mydown") {
+    const data = { format: "jcam-personal", version: 1, created: Date.now(), griev: GRV.all(), saved: SAVED.all(), ...(S.db || SH ? {} : { lmous: { lmous, lmouPages } }) };
+    saveFile(`jcam-my-data-${day}.json`, JSON.stringify(data, null, 1));
+  }
+});
+
+// ---------- update notices (self-hosted and desktop) ----------
+let updCache = null, pendingPdfUrl = "";
+async function getUpdates() {
+  if (updCache) return updCache;
+  const year = +((/\b(20\d\d)\b/.exec(ED && ED.title || "") || [])[1] || 0);
+  try { const r = await shFetch("api/updates?jcam=" + year); updCache = r.ok ? await r.json() : null; } catch (e) { updCache = null; }
+  return updCache;
+}
+const safeLink = u => /^https:\/\/(github\.com\/tet0r\/jcam\/|assets\.cms\.nalc\.org\/)/.test(u || "") ? u : null;
+function howToUpdate(u) {
+  const link = safeLink(u.app.url);
+  const notes = link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${u.flavor === "desktop" ? "Download it" : "Release notes"}</a>` : "";
+  if (u.flavor === "desktop") return notes + (notes ? ". " : "") + "Your data stays where it is.";
+  if (u.flavor === "docker") return `Update with <code>docker compose pull &amp;&amp; docker compose up -d</code>. ${notes}`;
+  return notes;
+}
+function updText(u) {
+  if (!u) return "Couldn't check for updates.";
+  if (u.disabled) return "Update checks are turned off on this server.";
+  const parts = [];
+  if (u.app && u.app.newer) parts.push(`Version <b>${esc(u.app.latest)}</b> is available. ${howToUpdate(u)}`);
+  else if (u.app) parts.push("You're on the latest version.");
+  else parts.push("Couldn't reach GitHub to check for a new version.");
+  if (u.jcam) parts.push(`A <b>${esc(u.jcam.year)}</b> JCAM appears to be on nalc.org. Load it above under “When a new JCAM comes out”.`);
+  return parts.join(" ");
+}
+async function showUpdateNotice() {
+  const u = await getUpdates(); if (!u || u.disabled) return;
+  const dismissed = LS.get("jcam.dismissed", []);
+  const items = [];
+  if (u.app && u.app.newer && !dismissed.includes("app-" + u.app.latest)) items.push({ key: "app-" + u.app.latest, html: `JCAM Reader ${esc(u.app.latest)} is out. ${howToUpdate(u)}` });
+  if (u.jcam && safeLink(u.jcam.url) && !dismissed.includes("jcam-" + u.jcam.year)) items.push({ key: "jcam-" + u.jcam.year, html: `A ${esc(u.jcam.year)} JCAM appears to be on nalc.org. <a href="#settings" data-jcam="${esc(u.jcam.url)}">Load it in Settings</a>` });
+  for (const it of items) {
+    const n = document.createElement("div"); n.className = "notice"; n.setAttribute("role", "status");
+    n.innerHTML = `<span>${it.html}</span><span class="sp"></span><button class="btn sm">Dismiss</button>`;
+    n.querySelector("button").onclick = () => { LS.set("jcam.dismissed", [...LS.get("jcam.dismissed", []), it.key]); n.remove(); };
+    const a = n.querySelector("[data-jcam]");
+    if (a) a.onclick = () => { pendingPdfUrl = a.dataset.jcam; setTimeout(() => { const i = $("#edurl"); if (i) i.value = pendingPdfUrl; }, 50); };
+    document.body.prepend(n);
+  }
 }
 
 // ---------- router ----------
@@ -851,6 +967,7 @@ async function start() {
   refreshSavedKeys();
   route();
   if (!SH) connect();
+  else if (SH.health.updateCheck) setTimeout(showUpdateNotice, 2500);
 }
 async function connect(local) {
   const [db, user, assets, sample, downloads] = await Promise.all([cap("db"), cap("user"), cap("assets"), cap("sample"), cap("downloads")]);

@@ -12,33 +12,41 @@ A steward's reader for the NALC–USPS **Joint Contract Administration Manual (J
 - **Grievances**: 14 templates (ODL bypass, forced overtime, discipline, information requests, steward time, holiday scheduling…). Each one has the JCAM passages to cite, a facts checklist, documents to request, and suggested remedies. Deadlines come from Article 15 (14 days to Informal A, and so on). It writes an information-request letter and a complete write-up you can copy or download. With AI turned on, Claude can draft the issue, facts, contentions and remedy from your notes, citing only JCAM text it searched. You review every change.
 - **Local MOUs**: import an LMOU from a PDF or from photos (JPEG/PNG). Text PDFs are read directly. With AI on, scans and photos are transcribed, and you can correct every page.
 - **New JCAM editions**: in Settings, download the latest JCAM from nalc.org or pick a PDF. It is parsed in your browser, compared with the current edition (articles changed, added and removed), and switched to with one click. Older editions stay available.
+- **Backups**: download everything (grievances, saved passages, LMOUs with their original files, editions) as one file and restore it on any install. Automatic daily snapshots of your text, with one-click restore. The claude.ai version exports your own grievances and saved passages.
+- **Update notices**: a banner when a new JCAM Reader release is out, or when a newer year's JCAM appears at the union's usual address.
 - Light, dark and system themes.
 
 ## Run it
 
 ### Docker (self-hosted)
 
-```sh
-docker run -d --name jcam -p 8080:8080 -v jcam-data:/data ghcr.io/tet0r/jcam:latest
-```
-
-Or with the included `docker-compose.yml`:
+With the included `docker-compose.yml`, which is locked down and reachable from this computer only:
 
 ```sh
 docker compose up -d
 ```
 
+Or:
+
+```sh
+docker run -d --name jcam -p 127.0.0.1:8080:8080 -v jcam-data:/data --read-only --cap-drop ALL --security-opt no-new-privileges ghcr.io/tet0r/jcam:latest
+```
+
 Then open http://localhost:8080. On first run, go to **Settings → Download and read** to fetch the official JCAM PDF and build the reader.
+
+To use it from phones and other computers, set `JCAM_PASSWORD` and publish the port on all interfaces (`8080:8080`). Better still, put it behind a reverse proxy with HTTPS. See [SECURITY.md](SECURITY.md).
 
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `8080` | |
-| `JCAM_DATA` | `/data` | Editions, grievances, saved passages, LMOUs and uploads |
-| `JCAM_PASSWORD` | – | If set, the browser asks for it (any username). Set it whenever the server can be reached beyond your own network, or put it behind your own reverse proxy with authentication. |
+| `JCAM_DATA` | `/data` | Editions, grievances, saved passages, LMOUs, uploads and snapshots |
+| `JCAM_PASSWORD` | – | If set, the browser asks for it (any username). Wrong guesses are rate-limited. |
+| `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. |
 | `ANTHROPIC_API_KEY` | – | Turns on AI drafting and photo transcription. You can also paste a key in Settings. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
+| `JCAM_UPDATE_CHECK` | on | `off` stops the checks with GitHub and nalc.org for new versions |
 
-Everything is stored in the `/data` volume, so back that up.
+Everything is stored in the `/data` volume. Use **Settings → Backup → Download a full backup** regularly and keep the file somewhere safe, because it contains grievance details. To update, run `docker compose pull && docker compose up -d`.
 
 ### Desktop app (Windows, macOS, Linux)
 

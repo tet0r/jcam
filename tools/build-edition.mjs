@@ -16,8 +16,9 @@ const [src, outArg] = process.argv.slice(2);
 if (!src) { console.error("usage: node tools/build-edition.mjs <jcam.pdf> [out.json]"); process.exit(1); }
 
 const data = new Uint8Array(await fs.readFile(src));
-const fonts = path.join(path.dirname(require.resolve("pdfjs-dist/package.json")), "standard_fonts") + path.sep;
-const doc = await pdfjs.getDocument({ data, isEvalSupported: false, standardFontDataUrl: fonts }).promise;
+const fonts = path.join(path.dirname(require.resolve("pdfjs-dist/package.json")), "standard_fonts").split(path.sep).join("/") + "/"; // pdf.js wants a trailing "/"
+// fontExtraProperties keeps font names, which the parser needs to spot bold headings and margin references.
+const doc = await pdfjs.getDocument({ data, isEvalSupported: false, fontExtraProperties: true, standardFontDataUrl: fonts }).promise;
 const t0 = Date.now();
 const ed = await parseJcam(doc, { onProgress: (i, n) => { if (i % 50 === 0 || i === n) process.stderr.write(`\rparsing page ${i}/${n}`); } });
 process.stderr.write("\n");

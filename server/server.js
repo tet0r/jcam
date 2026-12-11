@@ -404,7 +404,12 @@ export async function startServer({
 
       // static files
       if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "Method not allowed", "text/plain");
-      if (p.startsWith("/lib/") && LIB[p.slice(5)]) { res.writeHead(200, { "Content-Type": MIME[".js"], "Cache-Control": "max-age=86400" }); return fs.createReadStream(LIB[p.slice(5)]).pipe(res); }
+      if (p.startsWith("/lib/") && LIB[p.slice(5)]) { // revalidated like the app's own files, so an upgrade never pairs a cached old pdf.js with new code
+        const st = await fsp.stat(LIB[p.slice(5)]), etag = `"${st.size.toString(36)}-${st.mtimeMs.toString(36)}"`;
+        if (req.headers["if-none-match"] === etag) { res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache" }); return res.end(); }
+        res.writeHead(200, { "Content-Type": MIME[".js"], "Cache-Control": "no-cache", ETag: etag, "Content-Length": st.size });
+        return fs.createReadStream(LIB[p.slice(5)]).pipe(res);
+      }
       let rel; try { rel = decodeURIComponent(p === "/" ? "/index.html" : p); } catch { return send(res, 400, "bad path", "text/plain"); }
       if (rel.includes("\0")) return send(res, 400, "bad path", "text/plain");
       const root = path.resolve(webDir), file = path.resolve(root, "." + rel);

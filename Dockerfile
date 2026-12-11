@@ -1,4 +1,4 @@
-FROM node:22-alpine
+FROM node:25-alpine
 ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0 JCAM_DATA=/data JCAM_WEB=/app/web JCAM_FLAVOR=docker
 RUN apk upgrade --no-cache
 WORKDIR /app/server

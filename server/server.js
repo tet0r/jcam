@@ -349,13 +349,14 @@ export async function startServer({
         return send(res, 200, { current: VERSION, flavor, disabled: !!u.disabled, app: u.app || null, jcam: u.jcam || null });
       }
 
-      // download the official JCAM PDF (only from the union's own site, every redirect checked)
+      // download a PDF: the JCAM from the union's own site, or a USPS manual PDF posted on fromatoarbitration.com (every redirect checked)
       if (p === "/api/fetch-pdf" && req.method === "GET") {
         let u; try { u = new URL(url.searchParams.get("url") || JCAM_PDF(2025)); } catch { return send(res, 400, { error: "That isn't a valid link." }); }
-        const allowed = x => x.protocol === "https:" && /(^|\.)nalc\.org$/i.test(x.hostname) && !x.username && !x.password && (x.port === "" || x.port === "443");
+        const allowed = x => x.protocol === "https:" && !x.username && !x.password && (x.port === "" || x.port === "443") &&
+          (/(^|\.)nalc\.org$/i.test(x.hostname) || (/^(www\.)?fromatoarbitration\.com$/i.test(x.hostname) && /^\/wp-content\/uploads\/[\w\-./]+\.pdf$/i.test(x.pathname) && !x.pathname.includes("..")));
         let r = null;
         for (let hop = 0; hop < 5; hop++) {
-          if (!allowed(u)) return send(res, 400, { error: "Only https links on nalc.org are allowed." });
+          if (!allowed(u)) return send(res, 400, { error: "Only https links on nalc.org, or PDF uploads on fromatoarbitration.com, are allowed." });
           r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(120000) });
           const loc = r.status >= 300 && r.status < 400 && r.headers.get("location");
           if (!loc) break;

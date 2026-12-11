@@ -15,7 +15,7 @@ Please report security issues privately through GitHub: **Security → Report a 
 - Every API call must carry an `X-JCAM` header and come from the same origin, so other websites can't drive the API from your browser.
 - Strict security headers are sent: Content-Security-Policy, frame blocking, no referrer, nosniff, and others.
 - Uploaded files are served so they can never run script in the app (sandboxed or script-free, with nosniff). Unknown file types are served as downloads only.
-- The JCAM download only fetches `https://*.nalc.org`, and every redirect is checked against that rule. Downloads are capped in size.
+- The PDF download only fetches `https://*.nalc.org` (the JCAM) and `https://fromatoarbitration.com/wp-content/uploads/….pdf` (the USPS manuals), and every redirect is checked against those rules. Downloads are capped in size.
 - The Claude proxy accepts only the app's own function tools, so no server tools (web search, code execution, MCP) can be switched on through it. It is rate-limited and uses a fixed model.
 - The API key is stored only in `settings.json` (mode 600). It is never sent to the browser and never included in backups.
 - The container runs as a non-root user on a read-only root filesystem, with all capabilities dropped and `no-new-privileges`. Only `/data` is writable.

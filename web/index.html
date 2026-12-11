@@ -47,7 +47,16 @@ a{color:var(--blue)}
 #rail .subs a.l2{padding-left:68px;font-size:12.5px}
 #rail .subs a:hover{color:var(--ink)}
 #rail .railf{padding:6px 14px 10px;display:flex;gap:6px}
-#rail .railf input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:14px}
+#rail .railf input,#rail .railf select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:14px;color:inherit}
+#rail .railf select{font-weight:600}
+.blk.li.lv2{margin-left:1.4em}.blk.li.lv3{margin-left:2.8em}
+.blk.li.lv1::before,.blk.li.lv2::before,.blk.li.lv3::before{content:none}
+.ref.mn{left:auto;right:calc(100% + 6px);white-space:nowrap}
+@media(max-width:1180px){.ref.mn{position:static;display:inline-block;margin-right:8px;vertical-align:1px}}
+.mtab{overflow-x:auto;margin:0 0 1em}
+.mtab table{border-collapse:collapse;font:13px/1.4 Inter,sans-serif;min-width:60%}
+.mtab td{border:1px solid var(--line);padding:4px 8px;vertical-align:top}
+.tag.m{background:light-dark(#efe7fb,#2e2540);color:light-dark(#5b3a96,#cdb8f3)}
 main{padding:24px max(4vw,16px) 80px}
 .view{display:none}.view.on{display:block}
 .doc{max-width:46rem;margin:0 auto;font:17px/1.62 "Source Serif 4",Georgia,serif}
@@ -148,24 +157,25 @@ a.cite{text-decoration:underline dotted}
   <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>JCAM Reader</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button></div>
   <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
   <nav class="tabs" id="tabs">
-    <a href="#read" data-v="read">Read</a><a href="#search" data-v="search">Search</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
+    <a href="#read" data-v="read">Read</a><a href="#search" data-v="search">Search</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
   </nav>
 </header>
 <div class="shell">
-  <aside id="rail" aria-label="Articles"><div class="railf"><input id="railq" placeholder="Filter articles" aria-label="Filter articles"></div><nav id="chlist"></nav></aside>
+  <aside id="rail" aria-label="Contents"><div class="railf"><select id="book" aria-label="Book to read"></select></div><div class="railf"><input id="railq" placeholder="Filter articles" aria-label="Filter articles"></div><nav id="chlist"></nav></aside>
   <main id="main">
     <div id="loading"><p><b>Loading the JCAM…</b></p><div class="prog"><i id="lbar"></i></div><p class="mute small" id="lmsg"></p></div>
     <section class="view" id="v-read"><article class="doc" id="doc"></article></section>
     <section class="view" id="v-search"><div class="wrap" style="max-width:860px">
       <h2>Search</h2>
       <div class="filters">
-        <select id="fKind" aria-label="Text type"><option value="">All text</option><option value="c">Contract language only</option><option value="e">JCAM explanation only</option><option value="l">Local MOUs only</option></select>
+        <select id="fKind" aria-label="Text type"><option value="">All text</option><option value="c">Contract language only</option><option value="e">JCAM explanation only</option><option value="l">Local MOUs only</option><option value="m">USPS manuals only</option><option value="m:elm">ELM only</option><option value="m:m39">M-39 only</option><option value="m:m41">M-41 only</option></select>
         <select id="fArt" aria-label="Article"><option value="">All articles</option></select>
       </div>
       <div id="sres"></div></div></section>
     <section class="view" id="v-saved"><div class="wrap" style="max-width:860px"><h2>Saved passages</h2><p class="mute">Tap any paragraph while reading and choose Save. Notes stay with each passage.</p><div id="savedList" class="list"></div></div></section>
     <section class="view" id="v-griev"><div class="wrap" id="gwrap"></div></section>
     <section class="view" id="v-lmou"><div class="wrap" id="lwrap"></div></section>
+<section class="view" id="v-man"><div class="wrap" style="max-width:860px" id="mwrap"></div></section>
 <section class="view" id="v-res"><div class="wrap" style="max-width:860px" id="rwrap"></div></section>
     <section class="view" id="v-ed"><div class="wrap" style="max-width:860px" id="edwrap"></div></section>
   </main>

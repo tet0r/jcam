@@ -1,6 +1,7 @@
 import { TEMPLATES, TIME_LIMITS } from "./templates.js";
 import { parseJcam, editionTitleFromDoc } from "./parser.js";
 import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
+import { parseManual, secId } from "./manual-parser.js";
 
 {
 // ---------- theme: light / dark / system ----------
@@ -52,6 +53,51 @@ let ED = null, EDKEY = "builtin";
 const IX = { idMap: new Map(), pageMap: new Map(), chById: new Map(), docs: [] };
 let curCh = -1, hlTerms = null;
 
+// ---------- USPS manuals (read from PDFs each install downloads; no copies ship with the app) ----------
+const MANUALS = [
+  { key: "elm", short: "ELM", title: "Employee and Labor Relations Manual", url: "https://fromatoarbitration.com/wp-content/uploads/2024/06/ELM-employee-labor-relations-manual.pdf" },
+  { key: "m39", short: "M-39", title: "Management of Delivery Services", url: "https://fromatoarbitration.com/wp-content/uploads/2022/04/M-39.pdf" },
+  { key: "m41", short: "M-41", title: "City Delivery Carriers Duties and Responsibilities", url: "https://fromatoarbitration.com/wp-content/uploads/2022/04/M-41.pdf" }
+];
+const manInfo = k => MANUALS.find(m => m.key === k);
+const MAN = {};          // key -> { key, info, ed, ix, rec }
+let BOOK = "jcam";       // which book the reader shows
+const bk = () => BOOK !== "jcam" && MAN[BOOK] ? MAN[BOOK] : { key: "jcam", ed: ED, ix: IX };
+const bookHref = (key, id) => key === "jcam" ? "#" + id : `#m/${key}/${id}`;
+const NOSEARCH = /index|update notice|transmittal/i; // still readable, but kept out of search results
+function prepareManual(key, ed, rec) {
+  const ix = { idMap: new Map(), pageMap: new Map(), chById: new Map(), docs: [] };
+  ed.chapters.forEach((c, ci) => {
+    ix.chById.set(c.id, ci);
+    let last = "";
+    c.blocks.forEach((b, bi) => {
+      if (b.h) b.h = b.h.replace(/<(?!\/?b>)/g, "&lt;");
+      if (b.n) last = b.n;
+      if (b.k !== "pg") b.r = b.n || last; // section the paragraph belongs to
+      if (b.id) ix.idMap.set(b.id, { ci, bi });
+      if (b.k === "pg" && !ix.pageMap.has(b.pg)) ix.pageMap.set(b.pg, { ci, bi });
+      const t = b.h ? strip(b.h) : b.cells ? b.cells.join(" · ") : "";
+      if (t && b.k !== "pg" && !NOSEARCH.test(c.title)) ix.docs.push({ src: "m", mk: key, ci, bi, k: "m", t, lt: t.toLowerCase() });
+    });
+  });
+  MAN[key] = { key, info: manInfo(key), ed, ix, rec: rec || {}, secs: [...ix.idMap.keys()].filter(id => id.startsWith("s-")).length };
+  renderBookPicker();
+}
+function manRef(key, num) { // most specific section that exists: 513.361 -> 513.36 -> 513.3 -> 513
+  const M = MAN[key];
+  if (!M) return secId(num);
+  for (let s = num; s.replace(/\./g, "").length >= 2; s = s.slice(0, -1).replace(/\.$/, "")) if (M.ix.idMap.has(secId(s))) return secId(s);
+  return null;
+}
+const manChLabel = c => c.num ? `Chapter ${c.num}` : c.title;
+const manEdLabel = k => { const M = MAN[k]; return M ? `${M.info.short}${M.ed.edition ? " (" + M.ed.edition + ")" : ""}` : (manInfo(k) || {}).short || k; };
+function renderBookPicker() {
+  const s = $("#book"); if (!s) return;
+  const loaded = MANUALS.filter(m => MAN[m.key]);
+  s.innerHTML = `<option value="jcam">JCAM — ${esc(ED ? ED.title : "")}</option>` + loaded.map(m => `<option value="${m.key}">${esc(m.short)} — ${esc(m.title)}</option>`).join("") + `<option value="add">${loaded.length === MANUALS.length ? "Manage manuals…" : "+ Add the ELM, M-39, M-41…"}</option>`;
+  s.value = BOOK;
+}
+
 function prepare(ed) {
   IX.idMap.clear(); IX.pageMap.clear(); IX.chById.clear(); IX.docs = [];
   ed.chapters.forEach((c, ci) => {
@@ -66,6 +112,7 @@ function prepare(ed) {
   });
   ED = ed;
   $("#edBadge").textContent = ed.title || "JCAM";
+  renderBookPicker();
   const fa = $("#fArt");
   fa.innerHTML = `<option value="">All articles</option>` + ed.chapters.map((c, i) => `<option value="${i}">${c.num ? "Art. " + esc(c.num) + " — " : ""}${esc(c.title)}</option>`).join("");
   renderRail();
@@ -94,19 +141,25 @@ const idb = {
 // ---------- rail ----------
 function renderRail() {
   const f = $("#railq").value.trim().toLowerCase();
-  const out = [];
-  ED.chapters.forEach((c, i) => {
+  const out = [], B = bk();
+  $("#railq").placeholder = B.key === "jcam" ? "Filter articles" : `Filter ${B.info.short} sections`;
+  B.ed.chapters.forEach((c, i) => {
     const subs = c.kind === "index" ? [] : c.sub;
-    const tMatch = !f || (chLabel(c) + " " + c.title).toLowerCase().includes(f);
+    const tMatch = !f || ((B.key === "jcam" ? chLabel(c) : "") + " " + c.title).toLowerCase().includes(f);
     const subM = f ? subs.filter(s => s.t.toLowerCase().includes(f)) : [];
     if (!tMatch && !subM.length) return;
-    out.push(`<a class="ch${i === curCh ? " on" : ""}" href="#${esc(c.id)}"><span>${c.num ? esc(c.num) : "·"}</span><span>${esc(c.title)}</span></a>`);
+    out.push(`<a class="ch${i === curCh ? " on" : ""}" href="${esc(bookHref(B.key, c.id))}"><span>${c.num ? esc(c.num) : "·"}</span><span>${esc(c.title)}</span></a>`);
     const show = f ? subM : (i === curCh ? subs : []);
-    if (show.length) out.push(`<div class="subs">${show.slice(0, 250).map(s => `<a class="l${s.l}" href="#${esc(s.id)}">${esc(s.t)}</a>`).join("")}</div>`);
+    if (show.length) out.push(`<div class="subs">${show.slice(0, 400).map(s => `<a class="l${s.l}" href="${esc(bookHref(B.key, s.id))}">${esc(s.t)}</a>`).join("")}</div>`);
   });
   $("#chlist").innerHTML = out.join("") || `<p class="mute small" style="padding:0 14px">No match.</p>`;
 }
 $("#railq").addEventListener("input", renderRail);
+$("#book").addEventListener("change", e => {
+  const v = e.target.value;
+  if (v === "add") { e.target.value = BOOK; location.hash = "manuals"; return; }
+  location.hash = v === "jcam" ? LS.get("jcam.lastCh", "a1") : `m/${v}/${LS.get("jcam.lastCh." + v, "")}`;
+});
 $("#menuBtn").addEventListener("click", () => document.body.classList.toggle("drawer"));
 $("#chlist").addEventListener("click", e => { if (e.target.closest("a")) document.body.classList.remove("drawer"); });
 
@@ -118,7 +171,15 @@ function resolveRef(n, s, rest) { // most specific anchor that exists: a11-6-B, 
   }
   return IX.chById.has("a" + n) ? "a" + n : null;
 }
-function linkify(h) {
+const MANREF = /\b(ELM|M-39|M-41)((?:,?\s+(?:Sections?|Parts?|§§?)\s*|\s+|\s*§\s*))(\d{2,3}(?:\.\d+)*)\b/g;
+const outsideLinks = (h, fn) => h.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/).map((p, i) => i % 2 ? p : fn(p)).join("");
+function linkify(h, inBook) {
+  h = outsideLinks(h, s => s.replace(MANREF, (m, name, sep, num) => {
+    const k = { "ELM": "elm", "M-39": "m39", "M-41": "m41" }[name], id = manRef(k, num);
+    return id ? `<a class="xref" href="#m/${k}/${id}" title="${MAN[k] ? "Open " : "Load the " + name + " to open "}${name} ${num}">${m}</a>` : m;
+  }));
+  if (inBook && inBook !== "jcam" && MAN[inBook]) // references to its own sections: "see 512.2", "part 133"
+    h = outsideLinks(h, s => s.replace(/\b((?:see|in|under|per|and|or|through|parts?|sections?)\s+)(\d{3}(?:\.\d+)*)\b/gi, (m, w, num) => { const id = manRef(inBook, num); return id && id.replace(/-/g, "").length >= 4 ? `${w}<a class="xref" href="#m/${inBook}/${id}">${num}</a>` : m; }));
   h = h.replace(/\b(Articles?)\s+(\d{1,2})((?:\.\d{1,2})?)((?:\.[A-Z0-9]{1,3})*)(?![\w-])/g, (m, w, n, s, rest) => resolveRef(n, s && s.slice(1), rest) ? `<a class="xref" href="#${resolveRef(n, s && s.slice(1), rest)}">${m}</a>` : m);
   h = h.replace(/(JCAM\s+pages?\s+)(\d{1,2}-\d{1,3})/g, (m, a, p) => IX.pageMap.has(p) ? `${a}<a class="xref" href="#p${p}">${p}</a>` : m);
   h = h.replace(/\b([CM])-(\d{5})\b/g, (m, l, n) => {
@@ -132,14 +193,27 @@ function markTerms(h, terms) {
   const re = new RegExp("(" + terms.map(t => esc(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
   return h.split(/(<[^>]+>)/).map(p => p.startsWith("<") ? p : p.replace(re, `<mark class="marked">$1</mark>`)).join("");
 }
-function blockHtml(b, bi, ci) {
+const savedKey = (key, ci, bi) => key === "jcam" ? `${ci}:${bi}` : `m:${key}:${ci}:${bi}`;
+function blockHtml(b, bi, ci, key = "jcam") {
   if (b.k === "pg") return `<div class="pgm" id="p${esc(b.pg)}">Page ${esc(b.pg)}</div>`;
   const id = b.id ? ` id="${esc(b.id)}"` : "";
-  const chip = b.id && /^a\d+-\d+$/.test(b.id) && b.r ? `<span class="ref">${esc(b.r)}</span>` : "";
-  const saved = savedKeys.has(`${ci}:${bi}`) ? `<span class="bm" title="Saved">★</span>` : "";
-  return `<div class="blk ${b.k}"${id} data-b="${bi}">${chip}${saved}${markTerms(linkify(b.h), hlTerms)}</div>`;
+  const chip = key === "jcam" ? (b.id && /^a\d+-\d+$/.test(b.id) && b.r ? `<span class="ref">${esc(b.r)}</span>` : "") : b.n ? `<span class="ref mn">${esc(b.n)}</span>` : "";
+  const saved = savedKeys.has(savedKey(key, ci, bi)) ? `<span class="bm" title="Saved">★</span>` : "";
+  const lvl = b.lvl ? ` lv${Math.min(3, b.lvl)}` : "";
+  return `<div class="blk ${b.k}${lvl}"${id} data-b="${bi}">${chip}${saved}${markTerms(linkify(b.h, key), hlTerms)}</div>`;
+}
+function manualBody(B, c, ci) { // runs of table rows become one table
+  const out = []; let rows = [];
+  const endRows = () => { if (rows.length) { out.push(`<div class="mtab"><table><tbody>${rows.join("")}</tbody></table></div>`); rows = []; } };
+  c.blocks.forEach((b, bi) => {
+    if (b.k === "row") { rows.push(`<tr>${b.cells.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`); return; }
+    endRows(); out.push(blockHtml(b, bi, ci, B.key));
+  });
+  endRows();
+  return out.join("");
 }
 function renderChapter(ci) {
+  if (BOOK !== "jcam" && MAN[BOOK]) return renderManChapter(MAN[BOOK], ci);
   const c = ED.chapters[ci]; curCh = ci; LS.set("jcam.lastCh", c.id);
   let body;
   if (c.kind === "index" || c.kind === "glossary") {
@@ -163,6 +237,15 @@ function renderChapter(ci) {
     <p class="note">${esc(ED.title)} — unofficial reading copy built from the published PDF${ED.source ? ` (<a href="${/^https:\/\//.test(ED.source) ? esc(ED.source) : "#"}" target="_blank" rel="noopener">original</a>)` : ""}. Check quotes against the official document before filing.</p>`;
   renderRail();
 }
+function renderManChapter(B, ci) {
+  const c = B.ed.chapters[ci]; curCh = ci; LS.set("jcam.lastCh." + B.key, c.id);
+  const prev = B.ed.chapters[ci - 1], next = B.ed.chapters[ci + 1], src = /^https:\/\//.test(B.ed.source || "") ? B.ed.source : "";
+  $("#doc").innerHTML = `<div class="eyebrow">${esc(B.info.short)} · ${esc(manChLabel(c))} · begins page ${esc(c.page)}</div><h1>${esc(c.title)}</h1>
+    <p class="mute small" style="font-family:Inter,sans-serif">${esc(B.info.title)}${B.ed.edition ? ", " + esc(B.ed.edition) : ""}. Section numbers are in the margin. Tap a paragraph to save, cite, or add it to a grievance.</p>${manualBody(B, c, ci)}
+    <div class="chnav">${prev ? `<a href="${esc(bookHref(B.key, prev.id))}">← ${esc(manChLabel(prev))}</a>` : "<span></span>"}${next ? `<a href="${esc(bookHref(B.key, next.id))}">${esc(manChLabel(next))} →</a>` : ""}</div>
+    <p class="note">${esc(B.info.short)} — unofficial reading copy built from a PDF${src ? ` (<a href="${esc(src)}" target="_blank" rel="noopener noreferrer">original</a>)` : ""}. Manuals change through Postal Bulletin revisions: check what you cite against the current official version before filing.</p>`;
+  renderRail();
+}
 
 // paragraph tools
 const tools = document.createElement("div");
@@ -175,10 +258,18 @@ function passageFrom(el) {
     const L = lmous.find(x => x.id === lid);
     return { src: "l", lid, edition: L ? L.title : "Local MOU", ch: L ? L.title : "", pg: "page " + (+pi + 1), ref: "", text: el.textContent.trim(), key: el.dataset.lp };
   }
+  if (BOOK !== "jcam" && MAN[BOOK]) { // manual paragraph
+    const B = MAN[BOOK], c = B.ed.chapters[curCh], bi = +el.dataset.b, b = c.blocks[bi];
+    return { src: "m", mk: B.key, short: B.info.short, edDate: B.ed.edition || "", edition: manEdLabel(B.key), chId: c.id, ch: `${B.info.short} ${manChLabel(c)}`, bi, pg: b.pg, ref: b.r || "", kind: b.k, text: b.h ? strip(b.h) : "", key: savedKey(B.key, curCh, bi) };
+  }
   const bi = +el.dataset.b, b = ED.chapters[curCh].blocks[bi], c = ED.chapters[curCh];
   return { src: "j", edition: ED.title, chId: c.id, ch: chLabel(c), bi, pg: b.pg, ref: b.r || c.num || "", kind: b.k, text: b.h ? strip(b.h) : (b.cells || []).join(" · "), key: `${curCh}:${bi}` };
 }
-function citeOf(p) { return p.src === "l" ? `${p.edition}, ${p.pg}` : `${p.edition}, p. ${p.pg}${p.ref ? `, Article ${p.ref}` : ""}`; }
+function citeOf(p) {
+  if (p.src === "l") return `${p.edition}, ${p.pg}`;
+  if (p.src === "m") return `${p.short || "Manual"}${p.ref ? " " + p.ref : ""}${p.edDate ? ` (${p.edDate})` : ""}, p. ${p.pg}`;
+  return `${p.edition}, p. ${p.pg}${p.ref ? `, Article ${p.ref}` : ""}`;
+}
 document.addEventListener("click", e => {
   const tb = e.target.closest(".tools button");
   if (tb) {
@@ -215,22 +306,30 @@ function jumpsFor(q) {
   }
   m = q.trim().match(/^p(?:age|g)?\.?\s*(\d{1,2}-\d{1,3})$/i) || q.trim().match(/^(\d{1,2}-\d{1,3})$/);
   if (m && IX.pageMap.has(m[1])) out.push({ h: "p" + m[1], t: `Go to JCAM page ${m[1]}` });
+  // manuals: "ELM 513.361", "M-39 242", "m41", or a bare section number like "513.361"
+  m = q.trim().match(/^(ELM|M-?39|M-?41)(?:\s*(?:sections?|§|part)?\s*(\d{2,3}(?:\.\d+)*))?$/i);
+  if (m) {
+    const k = m[1].toLowerCase().replace("-", ""), info = manInfo(k);
+    if (m[2]) { const id = manRef(k, m[2]); if (id) out.push({ h: `m/${k}/${id}`, t: `Go to ${info.short} ${m[2]}${MAN[k] ? "" : " (load it first)"}` }); }
+    out.push({ h: MAN[k] ? `m/${k}/` : "manuals", t: MAN[k] ? `Open the ${info.short} — ${info.title}` : `Load the ${info.short} — ${info.title}` });
+  }
+  if (/^\d{3}(\.\d+)+$/.test(q.trim())) for (const M of Object.values(MAN)) if (M.ix.idMap.has(secId(q.trim()))) out.push({ h: `m/${M.key}/${secId(q.trim())}`, t: `Go to ${M.info.short} ${q.trim()}` });
   return out;
 }
 function searchAll(q, { kind = "", ci = "" } = {}, limit = 300) {
   const { phrases, toks } = parseQ(q);
   if (!phrases.length && !toks.length) return [];
-  const docs = IX.docs.concat(lmouDocs);
+  const docs = IX.docs.concat(lmouDocs, ...Object.values(MAN).map(M => M.ix.docs));
   const res = [];
   for (const d of docs) {
-    if (kind && (kind === "l" ? d.src !== "l" : d.src === "l" || d.k !== kind)) continue;
-    if (ci !== "" && (d.src === "l" || d.ci !== +ci)) continue;
+    if (kind && (kind === "l" || kind === "m" ? d.src !== kind : kind.startsWith("m:") ? d.mk !== kind.slice(2) : d.src !== "j" || d.k !== kind)) continue;
+    if (ci !== "" && (d.src !== "j" || d.ci !== +ci)) continue;
     let ok = true, score = 0;
     for (const p of phrases) { const n = d.lt.split(p).length - 1; if (!n) { ok = false; break; } score += 6 * n; }
     if (!ok) continue;
     for (const t of toks) { const n = d.lt.split(t).length - 1; if (!n) { ok = false; break; } score += Math.min(n, 4); }
     if (!ok) continue;
-    if (d.src === "j") { const b = ED.chapters[d.ci].blocks[d.bi]; if (b.k === "sec" || b.k === "h") score += 8; else if (/^<b>/.test(b.h || "")) { const head = (b.h.match(/^<b>([^<]+)/) || [])[1] || ""; if ([...phrases, ...toks].some(t => head.toLowerCase().includes(t))) score += 6; } }
+    if (d.src === "j" || d.src === "m") { const b = (d.src === "j" ? ED : MAN[d.mk].ed).chapters[d.ci].blocks[d.bi]; if (b.k === "sec" || b.k === "h") score += 8; else if (/^<b>/.test(b.h || "")) { const head = (b.h.match(/^<b>([^<]+)/) || [])[1] || ""; if ([...phrases, ...toks].some(t => head.toLowerCase().includes(t))) score += 6; } }
     res.push({ d, score });
   }
   res.sort((a, b) => b.score - a.score);
@@ -245,7 +344,7 @@ function snippet(t, terms, n = 230) {
 function runSearch() {
   const q = $("#q").value.trim();
   const box = $("#sres");
-  if (!q) { box.innerHTML = `<div class="empty">Type words to find (all must appear), put “quotes” around an exact phrase, or type a reference like <b>8.5.G</b> or <b>p 15-3</b>.</div>`; return; }
+  if (!q) { box.innerHTML = `<div class="empty">Type words to find (all must appear), put “quotes” around an exact phrase, or type a reference like <b>8.5.G</b>, <b>p 15-3</b> or <b>ELM 513.361</b>.</div>`; return; }
   const jumps = jumpsFor(q);
   const res = searchAll(q, { kind: $("#fKind").value, ci: $("#fArt").value });
   const { phrases, toks } = parseQ(q), terms = [...phrases, ...toks];
@@ -253,6 +352,7 @@ function runSearch() {
     `<p class="mute small">${res.length >= 300 ? "300+" : res.length} passage${res.length === 1 ? "" : "s"}</p>` +
     res.map(({ d }) => {
       if (d.src === "l") return `<a class="res" href="#lmou-${esc(d.lid)}" data-lp="${esc(d.lid)}:${d.pi}"><div class="meta"><span class="tag l">Local MOU</span><span>${esc(d.title)}</span><span>page ${d.pi + 1}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
+      if (d.src === "m") { const M = MAN[d.mk], c = M.ed.chapters[d.ci], b = c.blocks[d.bi]; return `<a class="res" href="#m/${d.mk}/b${d.ci}-${d.bi}"><div class="meta"><span class="tag m">${esc(M.info.short)}</span><span>${esc(c.title)}${b.r ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`; }
       const c = ED.chapters[d.ci], b = c.blocks[d.bi];
       return `<a class="res" href="#b${d.ci}-${d.bi}"><div class="meta"><span class="tag ${d.k === "c" ? "" : "e"}">${d.k === "c" ? "Contract" : "JCAM"}</span><span>${esc(chLabel(c))}${b.r && b.r !== c.num ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
     }).join("") || "";
@@ -295,7 +395,13 @@ function privateList(name, onChange) {
 // ---------- saved passages ----------
 const savedKeys = new Set();
 const SAVED = privateList("saved", () => { refreshSavedKeys(); if (view === "saved") renderSaved(); });
-function refreshSavedKeys() { savedKeys.clear(); if (!ED) return; for (const s of SAVED.all()) if (s.src === "j" && s.edition === ED.title) savedKeys.add(`${IX.chById.get(s.chId)}:${s.bi}`); }
+function refreshSavedKeys() {
+  savedKeys.clear(); if (!ED) return;
+  for (const s of SAVED.all()) {
+    if (s.src === "j" && s.edition === ED.title) savedKeys.add(`${IX.chById.get(s.chId)}:${s.bi}`);
+    if (s.src === "m" && MAN[s.mk] && s.edition === manEdLabel(s.mk)) savedKeys.add(savedKey(s.mk, MAN[s.mk].ix.chById.get(s.chId), s.bi));
+  }
+}
 function savePassage(p) {
   const ex = SAVED.all().find(s => s.key === p.key && s.edition === p.edition);
   if (ex) { toast("Already saved"); return; }
@@ -305,13 +411,14 @@ function savePassage(p) {
 }
 function passageHref(p) {
   if (p.src === "l") return "#lmou-" + p.lid;
+  if (p.src === "m") { const M = MAN[p.mk]; return M && p.edition === manEdLabel(p.mk) && M.ix.chById.has(p.chId) ? `#m/${p.mk}/b${M.ix.chById.get(p.chId)}-${p.bi}` : `#m/${p.mk}/${p.chId || ""}`; }
   if (p.edition === ED.title && IX.chById.has(p.chId)) return `#b${IX.chById.get(p.chId)}-${p.bi}`;
   return "#" + (p.chId || "read");
 }
 function renderSaved() {
   const items = SAVED.all().sort((a, b) => b.created - a.created);
   $("#savedList").innerHTML = items.length ? items.map(s => `<div class="card" data-id="${esc(s.id)}">
-    <div class="res" style="border:0;padding:0;margin:0"><div class="meta"><span class="tag ${s.src === "l" ? "l" : s.kind === "c" ? "" : "e"}">${s.src === "l" ? "Local MOU" : s.kind === "c" ? "Contract" : "JCAM"}</span><span>${esc(citeOf(s))}</span></div>
+    <div class="res" style="border:0;padding:0;margin:0"><div class="meta"><span class="tag ${s.src === "l" ? "l" : s.src === "m" ? "m" : s.kind === "c" ? "" : "e"}">${s.src === "l" ? "Local MOU" : s.src === "m" ? esc(s.short || "Manual") : s.kind === "c" ? "Contract" : "JCAM"}</span><span>${esc(citeOf(s))}</span></div>
     <div class="snip">${esc(s.text.length > 600 ? s.text.slice(0, 600) + "…" : s.text)}</div></div>
     <label class="fld"><span>Your note</span><textarea data-note style="min-height:60px">${esc(s.note || "")}</textarea></label>
     <div class="row" style="margin-top:8px"><a class="btn sm" href="${passageHref(s)}">Open</a><button class="btn sm" data-a="quote">Copy quote</button><button class="btn sm" data-a="griev">+ Grievance</button><button class="btn sm" data-a="del">Remove</button></div></div>`).join("")
@@ -348,7 +455,7 @@ function pickGrievance(p) {
 }
 function addCite(g, p) {
   if (g.cites.some(c => c.text === p.text)) return;
-  g.cites.push({ src: p.src, edition: p.edition, chId: p.chId || "", lid: p.lid || "", bi: p.bi ?? null, ch: p.ch || "", pg: p.pg, ref: p.ref || "", kind: p.kind || "", text: p.text });
+  g.cites.push({ src: p.src, edition: p.edition, chId: p.chId || "", lid: p.lid || "", bi: p.bi ?? null, ch: p.ch || "", pg: p.pg, ref: p.ref || "", kind: p.kind || "", text: p.text, ...(p.src === "m" ? { mk: p.mk, short: p.short, edDate: p.edDate || "" } : {}) });
   GRV.put(g);
 }
 function deadlines(g) {
@@ -370,8 +477,8 @@ function assemble(g) {
   meta.forEach(([k, v]) => L.push(`${k}: ${v}`));
   L.push("", "ISSUE", g.issue || "", "", "FACTS", g.facts || "", "", "UNION CONTENTIONS", g.contentions || "");
   if (g.cites.length) {
-    L.push("", "CONTRACT PROVISIONS AND JCAM / LMOU REFERENCES");
-    g.cites.forEach(c => L.push(`- ${c.src === "l" ? `${c.edition}, ${c.pg}` : `${c.ref ? "Article " + c.ref + " — " : ""}${c.edition}, p. ${c.pg}`}: “${c.text}”`));
+    L.push("", "CONTRACT PROVISIONS AND JCAM / MANUAL / LMOU REFERENCES");
+    g.cites.forEach(c => L.push(`- ${c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Article " + c.ref + " — " : ""}${c.edition}, p. ${c.pg}`}: “${c.text}”`));
   }
   L.push("", "REMEDY REQUESTED", g.remedy || "");
   const docs = g.docs.filter(d => d.done);
@@ -436,7 +543,7 @@ function renderGriev(fromRemote) {
     ${gArea("Facts", "facts", g, "Who, what, when, where — specific and provable", 7)}
     ${gArea("Union contentions", "contentions", g, "Why it violates the contract, citing the passages below", 9)}
     <div class="fld"><span>Cited passages <span class="mute small" style="font-weight:400">${g.cites.length} — add from the reader, Saved, or the suggestions</span></span>
-      ${g.cites.map((c, i) => `<div class="pass"><div class="meta"><span>${esc(c.src === "l" ? `${c.edition}, ${c.pg}` : `${c.ref ? "Art. " + c.ref + " · " : ""}p. ${c.pg}`)}</span><button class="btn sm" data-uncite="${i}">Remove</button></div>${esc(c.text.length > 500 ? c.text.slice(0, 500) + "…" : c.text)}</div>`).join("") || `<div class="empty" style="padding:14px">No passages cited yet.</div>`}</div>
+      ${g.cites.map((c, i) => `<div class="pass"><div class="meta"><span>${esc(c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Art. " + c.ref + " · " : ""}p. ${c.pg}`)}</span><button class="btn sm" data-uncite="${i}">Remove</button></div>${esc(c.text.length > 500 ? c.text.slice(0, 500) + "…" : c.text)}</div>`).join("") || `<div class="empty" style="padding:14px">No passages cited yet.</div>`}</div>
     ${gArea("Remedy requested", "remedy", g, "One per line", 5)}
     ${gArea("Private notes (not in the write-up)", "notes", g, "", 3)}
     <h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
@@ -479,8 +586,9 @@ $("#gwrap").addEventListener("input", e => {
 $("#gwrap").addEventListener("change", e => { if (e.target.dataset.f === "status") { const g = GRV.items.get(gCur); g.status = e.target.value; GRV.put(g); } });
 
 function passagesForAi(q, n = 8) {
-  return searchAll(q, {}, n + 4).filter(({ d }) => d.src === "l" || ED.chapters[d.ci].kind !== "index").slice(0, n).map(({ d }) => {
+  return searchAll(q, {}, n + 4).filter(({ d }) => d.src !== "j" || ED.chapters[d.ci].kind !== "index").slice(0, n).map(({ d }) => {
     if (d.src === "l") return { source: "Local MOU: " + d.title, page: d.pi + 1, text: d.t.slice(0, 900) };
+    if (d.src === "m") { const M = MAN[d.mk], b = M.ed.chapters[d.ci].blocks[d.bi]; return { source: manEdLabel(d.mk) + " — " + M.info.title, page: b.pg, section: b.r || "", type: "USPS handbook / manual", text: d.t.slice(0, 900) }; }
     const c = ED.chapters[d.ci], b = c.blocks[d.bi];
     return { source: ED.title, page: b.pg, article: chLabel(c), section: b.r || "", type: d.k === "c" ? "contract language" : "JCAM explanation", text: d.t.slice(0, 900) };
   });
@@ -490,7 +598,7 @@ async function aiDraft(g) {
   const pass = passagesFor(g).slice(0, 8).map(p => ({ article: p.ch, section: p.ref, page: p.pg, text: p.text.slice(0, 900) }));
   const input = `You are helping a union steward (NALC, city letter carriers) write the union's side of a grievance for the Joint Step A form.
 Rules:
-- Use ONLY the JCAM, contract and Local MOU text given below or returned by the search_jcam tool as authority. Cite each point as (JCAM p. X-Y, Article N.N) or (LMOU, page N).
+- Use ONLY the JCAM, contract, USPS manual and Local MOU text given below or returned by the search_jcam tool as authority. Cite each point as (JCAM p. X-Y, Article N.N), (ELM 513.361) / (M-39 242.3) / (M-41 112.3), or (LMOU, page N). Manual provisions that directly relate to wages, hours or working conditions are enforceable through Article 19.
 - Never invent facts, dates, names, case numbers or arbitration citations. Where a fact is missing, write [what is needed] in brackets.
 - Write in plain, firm, factual language in the union's voice. Contentions should be numbered and each tie a fact to a provision.
 - Return JSON only: {"issue": string, "facts": string, "contentions": string, "remedy": string (numbered lines), "missing": [questions the steward should answer]}.
@@ -507,7 +615,7 @@ ${JSON.stringify(pass, null, 1)}`;
   modal(`<h3>Drafting with Claude…</h3><div class="prog"><i style="width:35%"></i></div><p class="mute small" id="aist">Reading the facts and the JCAM.</p><div class="row" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
   const ctl = new AbortController(); const stop = () => ctl.abort();
   $("#modal").addEventListener("click", function h(e) { if (e.target.closest("[data-close]")) { stop(); this.removeEventListener("click", h); } });
-  const tools = [{ name: "search_jcam", description: "Search the JCAM (and the branch's Local MOUs) for passages. Use specific words or a quoted phrase. Returns up to 8 passages with page and section.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: ({ query }) => { const st = $("#aist"); if (st) st.textContent = "Searching: " + query; return passagesForAi(query); } }];
+  const tools = [{ name: "search_jcam", description: "Search the JCAM (plus the branch's Local MOUs and any USPS manuals loaded: ELM, M-39, M-41) for passages. Use specific words or a quoted phrase. Returns up to 8 passages with page and section.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: ({ query }) => { const st = $("#aist"); if (st) st.textContent = "Searching: " + query; return passagesForAi(query); } }];
   let out;
   try {
     if (typeof S.sample.json === "function") out = await S.sample.json(input, { tools, signal: ctl.signal });
@@ -791,6 +899,118 @@ $("#v-ed").addEventListener("click", async e => {
 async function loadEditionRecord(x) {
   try { if (x.where === "device") return await idb.get(x.id); return await fetchJson("/_blob/" + encodeURIComponent(x.assetId)); } catch (e) { return null; }
 }
+// ---------- manuals library ----------
+let manLoading = null, manNote = "";
+const manBusy = {};
+function loadManuals() { // device copies first, then shared ones (which win); unchanged ones are kept
+  const p = (async () => {
+    const recs = {};
+    for (const k of LS.get("jcam.devMans", [])) if (manInfo(k)) recs[k] = { where: "device" };
+    if (S.db) { try { const snap = await S.db.collection("manuals").get(); for (const d of snap.docs) if (manInfo(d.id) && d.data().assetId) recs[d.id] = { ...d.data(), where: "shared" }; } catch (e) { } }
+    await Promise.all(Object.entries(recs).map(async ([k, rec]) => {
+      const have = MAN[k] && MAN[k].rec;
+      if (have && have.where === rec.where && (rec.where === "device" || have.assetId === rec.assetId)) return;
+      try { const ed = rec.where === "device" ? await idb.get("man-" + k) : await fetchJson("/_blob/" + encodeURIComponent(rec.assetId)); if (ed && Array.isArray(ed.chapters)) prepareManual(k, ed, rec); } catch (e) { }
+    }));
+    for (const k of Object.keys(MAN)) if (!recs[k] && !manBusy[k]) { delete MAN[k]; if (BOOK === k) BOOK = "jcam"; }
+    renderBookPicker(); refreshSavedKeys();
+    if (view === "man") renderMan();
+    if (view === "search") runSearch();
+  })().finally(() => { if (manLoading === p) manLoading = null; });
+  manLoading = p;
+  return p;
+}
+function renderMan() {
+  const w = $("#mwrap"); if (!w) return;
+  const canAdmin = S.canEdit !== false, shared = !!(S.db && S.assets), where = SH ? (SH.health.flavor === "desktop" ? "this computer" : "this server") : "this device";
+  w.innerHTML = `<h2>USPS handbooks &amp; manuals</h2>
+    <p class="mute" style="max-width:68ch">Read, search and cite the ELM, M-39 and M-41 next to the JCAM. Once a manual is loaded, references such as “ELM 513.361” or “M-39 Section 242” in the JCAM open the right section, and search covers it too. ${SH ? `Each one is downloaded from the copy posted on From A to Arbitration and read on ${where}.` : `Download each PDF with the link under it, then choose the file: it's read on ${where}.`} The app itself doesn't include copies.</p>
+    ${manNote ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:14px">${esc(manNote)}</div>` : ""}
+    ${MANUALS.map(m => {
+      const M = MAN[m.key], busy = manBusy[m.key];
+      const info = M ? `${M.ed.edition ? esc(M.ed.edition) + " · " : ""}${M.ed.pages.length} pages · ${M.secs} sections · added ${esc(M.ed.built || "")} · ${M.rec.where === "device" ? "this device only" : shared ? "shared" : ""}` : "Not loaded";
+      return `<div class="card" style="margin-bottom:12px" data-mk="${m.key}">
+        <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b>${esc(m.short)}</b> — ${esc(m.title)}<div class="small mute">${info}</div></div>
+        <div class="row">${M ? `<a class="btn sm pri" href="#m/${m.key}/">Read</a>` : ""}${canAdmin && !busy ? `${SH ? `<button class="btn sm${M ? "" : " pri"}" data-ma="fetch">${M ? "Download again" : "Download and read"}</button>` : ""}<label class="btn sm">Choose PDF…<input type="file" data-ma="file" accept="application/pdf" hidden></label>${M ? `<button class="btn sm" data-ma="del">Remove</button>` : ""}` : ""}</div></div>
+        <div class="prog" style="margin-top:10px${busy ? "" : ";display:none"}"><i></i></div><p class="small mute" data-msg style="margin:6px 0 0">${busy ? "Working…" : `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Source PDF</a> on fromatoarbitration.com`}</p></div>`;
+    }).join("")}
+    ${SH && canAdmin && MANUALS.some(m => !MAN[m.key]) ? `<button class="btn" data-ma="all">Download all that are missing</button>` : ""}
+    ${canAdmin ? "" : `<p class="mute small">Only editors of this page can add manuals.</p>`}
+    <p class="small mute" style="max-width:68ch;margin-top:16px">These are unofficial reading copies of the versions posted on that site; the date shown is the revision the PDF says it includes. USPS revises manuals through the Postal Bulletin, so check anything you cite against the current official version.</p>`;
+}
+async function loadManualPdf(key, blob, source) {
+  const info = manInfo(key);
+  manBusy[key] = true; if (view === "man") renderMan();
+  const card = () => $(`#mwrap [data-mk="${key}"]`), say = t => { const m = card() && card().querySelector("[data-msg]"); if (m) m.textContent = t; };
+  const bar = w => { const b = card() && card().querySelector(".prog i"); if (b) b.style.width = w + "%"; };
+  try {
+    say("Loading the PDF reader…");
+    const pdfjs = await getPdfjs();
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), fontExtraProperties: true }).promise;
+    const ed = await parseManual(doc, { key, onProgress: (i, n) => { bar(100 * i / n); if (i % 5 === 0 || i === n) say(`Reading page ${i} of ${n}`); } });
+    const secs = ed.chapters.reduce((n, c) => n + c.blocks.filter(b => b.id && b.id.startsWith("s-")).length, 0);
+    if (secs < 100) throw new Error(`only ${secs} numbered sections were found, so this doesn't look like the ${info.short}.`);
+    Object.assign(ed, { title: info.title, short: info.short, built: isoDay(today()), source: /^https:\/\//.test(source || "") ? source : "" });
+    say("Saving…");
+    let rec;
+    if (S.db && S.assets) {
+      const a = await S.assets.upload(new Blob([JSON.stringify(ed)], { type: "application/json" }));
+      const old = MAN[key] && MAN[key].rec, doc0 = { title: info.title, edition: ed.edition || "", built: ed.built, assetId: a.id, pages: ed.pages.length, source: ed.source, updated: Date.now() };
+      await S.db.doc("manuals/" + key).set(doc0);
+      if (old && old.where === "shared" && old.assetId && old.assetId !== a.id) S.assets.delete(old.assetId).catch(() => { });
+      rec = { ...doc0, where: "shared" };
+    } else {
+      await idb.put("man-" + key, ed);
+      LS.set("jcam.devMans", [...new Set([...LS.get("jcam.devMans", []), key])]);
+      rec = { where: "device" };
+    }
+    prepareManual(key, ed, rec); refreshSavedKeys();
+    toast(`${info.short} is ready: ${secs} sections`);
+  } catch (err) { manBusy[key] = false; if (view === "man") renderMan(); say("Couldn't read it: " + (err.message || err)); return false; }
+  manBusy[key] = false; if (view === "man") renderMan();
+  return true;
+}
+async function fetchManual(key) {
+  const info = manInfo(key);
+  manBusy[key] = true; if (view === "man") renderMan();
+  const m = $(`#mwrap [data-mk="${key}"] [data-msg]`); if (m) m.textContent = "Downloading…";
+  try {
+    const r = await shFetch("api/fetch-pdf?url=" + encodeURIComponent(info.url));
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "HTTP " + r.status); }
+    return await loadManualPdf(key, await r.blob(), info.url);
+  } catch (err) { manBusy[key] = false; if (view === "man") renderMan(); const m2 = $(`#mwrap [data-mk="${key}"] [data-msg]`); if (m2) m2.textContent = "Couldn't download: " + (err.message || err); return false; }
+}
+$("#v-man").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-ma]"); if (!b) return;
+  if (b.dataset.ma === "all") { for (const m of MANUALS) if (!MAN[m.key] && !manBusy[m.key]) await fetchManual(m.key); return; }
+  const key = b.closest("[data-mk]").dataset.mk, M = MAN[key];
+  if (b.dataset.ma === "fetch") fetchManual(key);
+  if (b.dataset.ma === "del" && M) modal(`<h3>Remove the ${esc(M.info.short)}?</h3><p>${M.rec.where === "device" ? "It will be removed from this device." : "It will be removed for everyone using this page."} Saved passages and grievance citations keep their text.</p><div class="row"><button class="btn pri" data-yes>Remove</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
+    closeModal();
+    try {
+      if (M.rec.where === "device") { await idb.del("man-" + key); LS.set("jcam.devMans", LS.get("jcam.devMans", []).filter(k => k !== key)); }
+      else { await S.db.doc("manuals/" + key).delete(); if (S.assets && M.rec.assetId) await S.assets.delete(M.rec.assetId).catch(() => { }); }
+    } catch (err) { toast("Couldn't remove"); return; }
+    delete MAN[key]; if (BOOK === key) BOOK = "jcam";
+    renderBookPicker(); refreshSavedKeys(); renderMan();
+  });
+});
+$("#v-man").addEventListener("change", e => {
+  if (e.target.dataset.ma !== "file" || !e.target.files[0]) return;
+  const f = e.target.files[0], key = e.target.closest("[data-mk]").dataset.mk;
+  e.target.value = ""; loadManualPdf(key, f, "");
+});
+function switchBook(k) { if (BOOK !== k) { BOOK = k; curCh = -1; renderBookPicker(); } }
+function routeIn(B, a) { // an anchor inside a manual
+  const fromSearch = hlTerms; let m;
+  if (!a) { hlTerms = null; const ci = B.ix.chById.get(LS.get("jcam.lastCh." + B.key, "")) ?? B.ed.chapters.findIndex(c => c.num); renderChapter(Math.max(0, ci)); window.scrollTo(0, 0); return; }
+  if (B.ix.chById.has(a)) { hlTerms = null; renderChapter(B.ix.chById.get(a)); window.scrollTo(0, 0); return; }
+  if (B.ix.idMap.has(a)) { if (!fromSearch) hlTerms = null; goBlock(B.ix.idMap.get(a).ci, a); return; }
+  if ((m = a.match(/^p(.+)$/)) && B.ix.pageMap.has(m[1])) { hlTerms = null; goBlock(B.ix.pageMap.get(m[1]).ci, "p" + m[1]); return; }
+  if ((m = a.match(/^b(\d+)-(\d+)$/)) && B.ed.chapters[+m[1]]) { const ci = +m[1]; renderChapter(ci); goBlock(ci, $(`#doc .blk[data-b="${m[2]}"]`)); return; }
+  hlTerms = null; renderChapter(0); window.scrollTo(0, 0);
+}
+
 async function loadBuiltin(onProg) {
   const ed = await fetchJson("editions/jcam-2025-12.json", onProg);
   EDKEY = "builtin"; prepare(ed); refreshSavedKeys(); if (view) route();
@@ -994,7 +1214,21 @@ function route() {
   if (h.startsWith("lmou-")) { setView("lmou"); lCur = h.slice(5); lDraft = null; renderLmou(); return; }
   if (h === "settings" || h === "editions") { setView("ed"); renderEd(); return; }
   if (h === "resources") { setView("res"); renderRes(); return; }
+  if (h === "manuals") { setView("man"); renderMan(); return; }
+  if (h.startsWith("m/")) {
+    const [, key, ...rest] = h.split("/"), a = rest.join("/"), info = manInfo(key);
+    if (!info) { location.hash = "manuals"; return; }
+    if (!MAN[key]) {
+      setView("man");
+      if (manLoading) { $("#mwrap").innerHTML = `<p class="mute">Loading manuals…</p>`; manLoading.then(() => { if (decodeURIComponent(location.hash.slice(1)) === h && MAN[key]) route(); else if (view === "man") renderMan(); }); return; }
+      const sec = (a.match(/^s-([\d-]+)$/) || [])[1];
+      manNote = `The ${info.short} isn't loaded yet. Load it below${sec ? ` to open ${info.short} ${sec.replace(/-/g, ".")}` : ""}.`; renderMan(); manNote = ""; return;
+    }
+    switchBook(key); setView("read"); routeIn(MAN[key], a); return;
+  }
+  if (h === "read" && BOOK !== "jcam" && MAN[BOOK]) { setView("read"); routeIn(MAN[BOOK], ""); return; }
   if (!ED.chapters.length) { if (location.hash !== "#settings") location.hash = "settings"; else { setView("ed"); renderEd(); } return; }
+  switchBook("jcam");
   setView("read");
   const fromSearch = hlTerms;
   let m;
@@ -1034,6 +1268,7 @@ async function start() {
   }
   $("#loading") && $("#loading").remove();
   refreshSavedKeys();
+  loadManuals();
   route();
   if (!SH) connect();
   else if (SH.health.updateCheck) setTimeout(showUpdateNotice, 2500);
@@ -1051,6 +1286,8 @@ async function connect(local) {
       GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved"));
     }
     lmouCloudAttach();
+    let manFirst = true; // manuals added or removed elsewhere show up here
+    db.collection("manuals").onSnapshot(snap => { if (snap.metadata.fromCache) return; if (manFirst && local) { manFirst = false; return; } manFirst = false; loadManuals(); }, () => { });
     db.collection("editions").onSnapshot(snap => {
       if (snap.metadata.fromCache) return;
       edList = LS.get("jcam.devEds", []).concat(snap.docs.map(d => ({ id: d.id, where: "shared", ...d.data() })));

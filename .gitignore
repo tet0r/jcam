@@ -1,0 +1,9 @@
+node_modules/
+data/
+# Parsed JCAM text: build locally with tools/build-edition.mjs or import in the app — never commit it
+web/editions/
+web/lib/
+desktop/app/
+desktop/dist/
+.claude/
+*.log

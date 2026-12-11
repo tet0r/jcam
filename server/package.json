@@ -1,0 +1,16 @@
+{
+  "name": "jcam-reader-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted server for the JCAM Reader & Grievance Helper",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "pdfjs-dist": "4.10.38"
+  }
+}

@@ -1,0 +1,20 @@
+services:
+  jcam:
+    image: ghcr.io/tet0r/jcam:latest
+    # build: .            # or build from this repository instead of pulling
+    ports:
+      - "8080:8080"
+    volumes:
+      - jcam-data:/data
+    environment:
+      # Optional: turns on grievance drafting and photo transcription.
+      # You can also paste a key in the app under Settings.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Optional: require a password (any username) — recommended if reachable beyond your own network.
+      JCAM_PASSWORD: ${JCAM_PASSWORD:-}
+      # Optional: Claude model used for drafting.
+      # JCAM_MODEL: claude-opus-5-5
+    restart: unless-stopped
+
+volumes:
+  jcam-data:

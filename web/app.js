@@ -1,0 +1,888 @@
+import { TEMPLATES, TIME_LIMITS } from "./templates.js";
+import { parseJcam, editionTitleFromDoc } from "./parser.js";
+import { detectSelfhost, makeCaps } from "./selfhost.js";
+
+{
+// ---------- theme: light / dark / system ----------
+const THEME_KEY = "jcam.theme";
+function applyTheme() {
+  let t = "system"; try { t = localStorage.getItem(THEME_KEY) || "system"; } catch (e) { }
+  const root = document.documentElement;
+  if (t === "light" || t === "dark") { if (root.getAttribute("data-theme") !== t) root.setAttribute("data-theme", t); }
+  else if (root.hasAttribute("data-theme") && root.dataset.ours) root.removeAttribute("data-theme");
+  root.dataset.ours = t === "system" ? "" : "1";
+}
+applyTheme();
+new MutationObserver(() => { let t = "system"; try { t = localStorage.getItem(THEME_KEY) || "system"; } catch (e) { } if ((t === "light" || t === "dark") && document.documentElement.getAttribute("data-theme") !== t) applyTheme(); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+// ---------- small helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const strip = h => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+};
+let toastT;
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600); }
+function modal(html, onMount) { $("#mcard").innerHTML = html; $("#modal").classList.add("on"); onMount && onMount($("#mcard")); const f = $("#mcard [autofocus]") || $("#mcard button"); f && f.focus(); }
+function closeModal() { $("#modal").classList.remove("on"); }
+$("#modal").addEventListener("click", e => { if (e.target.id === "modal" || e.target.closest("[data-close]")) closeModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); document.body.classList.remove("drawer"); } });
+async function copy(text) { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { modal(`<h3>Copy this text</h3><textarea style="min-height:240px" readonly>${esc(text)}</textarea><div class="row" style="margin-top:10px"><button class="btn" data-close>Close</button></div>`, c => c.querySelector("textarea").select()); } }
+const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+const pDate = s => { if (!s) return null; const [y, m, d] = s.split("-").map(Number); return y ? new Date(y, m - 1, d) : null; };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const fDate = d => d ? d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "";
+const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// ---------- capabilities (all optional) ----------
+const CL = window.claude && typeof window.claude.use === "function" ? window.claude : null;
+let SH = null; // self-hosted adapter (Docker / desktop)
+const cap = name => SH ? Promise.resolve(SH[name] || null) : CL ? CL.use(name).catch(() => null) : Promise.resolve(null);
+const S = { db: null, uid: null, canEdit: null, assets: null, sample: null, sampleImages: false, downloads: null, builtinOk: true };
+const OFFICIAL_PDF = "https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf";
+const EMPTY_ED = { v: 1, title: "No JCAM loaded", pages: [], chapters: [] };
+
+// ---------- edition state ----------
+let ED = null, EDKEY = "builtin";
+const IX = { idMap: new Map(), pageMap: new Map(), chById: new Map(), docs: [] };
+let curCh = -1, hlTerms = null;
+
+function prepare(ed) {
+  IX.idMap.clear(); IX.pageMap.clear(); IX.chById.clear(); IX.docs = [];
+  ed.chapters.forEach((c, ci) => {
+    IX.chById.set(c.id, ci);
+    c.blocks.forEach((b, bi) => {
+      if (b.h) b.h = b.h.replace(/<(?!\/?b>)/g, "&lt;"); // only <b> markup survives
+      if (b.id) IX.idMap.set(b.id, { ci, bi });
+      if (b.k === "pg" && !IX.pageMap.has(b.pg)) IX.pageMap.set(b.pg, { ci, bi });
+      const t = b.h ? strip(b.h) : b.cells ? b.cells.join(" · ") : "";
+      if (t && b.k !== "pg") IX.docs.push({ src: "j", ci, bi, k: b.k === "c" || b.k === "sec" ? "c" : "e", t, lt: t.toLowerCase() });
+    });
+  });
+  ED = ed;
+  $("#edBadge").textContent = ed.title || "JCAM";
+  const fa = $("#fArt");
+  fa.innerHTML = `<option value="">All articles</option>` + ed.chapters.map((c, i) => `<option value="${i}">${c.num ? "Art. " + esc(c.num) + " — " : ""}${esc(c.title)}</option>`).join("");
+  renderRail();
+}
+function chLabel(c) { return c.kind === "article" ? `Article ${c.num}` : c.title; }
+
+async function fetchJson(url, onProg) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  if (!r.body || !onProg) return r.json();
+  const total = +r.headers.get("Content-Length") || 0, rd = r.body.getReader(), parts = [];
+  let got = 0;
+  for (; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProg(got, total); }
+  const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
+// IndexedDB for device-only editions
+const idb = {
+  open() { return new Promise((res, rej) => { const r = indexedDB.open("jcam-reader", 1); r.onupgradeneeded = () => r.result.createObjectStore("editions"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async put(k, v) { const d = await this.open(); return new Promise((res, rej) => { const t = d.transaction("editions", "readwrite"); t.objectStore("editions").put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); },
+  async get(k) { const d = await this.open(); return new Promise((res, rej) => { const r = d.transaction("editions").objectStore("editions").get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async del(k) { const d = await this.open(); return new Promise(res => { const t = d.transaction("editions", "readwrite"); t.objectStore("editions").delete(k); t.oncomplete = res; t.onerror = res; }); }
+};
+
+// ---------- rail ----------
+function renderRail() {
+  const f = $("#railq").value.trim().toLowerCase();
+  const out = [];
+  ED.chapters.forEach((c, i) => {
+    const subs = c.kind === "index" ? [] : c.sub;
+    const tMatch = !f || (chLabel(c) + " " + c.title).toLowerCase().includes(f);
+    const subM = f ? subs.filter(s => s.t.toLowerCase().includes(f)) : [];
+    if (!tMatch && !subM.length) return;
+    out.push(`<a class="ch${i === curCh ? " on" : ""}" href="#${c.id}"><span>${c.num ? esc(c.num) : "·"}</span><span>${esc(c.title)}</span></a>`);
+    const show = f ? subM : (i === curCh ? subs : []);
+    if (show.length) out.push(`<div class="subs">${show.slice(0, 250).map(s => `<a class="l${s.l}" href="#${esc(s.id)}">${esc(s.t)}</a>`).join("")}</div>`);
+  });
+  $("#chlist").innerHTML = out.join("") || `<p class="mute small" style="padding:0 14px">No match.</p>`;
+}
+$("#railq").addEventListener("input", renderRail);
+$("#menuBtn").addEventListener("click", () => document.body.classList.toggle("drawer"));
+$("#chlist").addEventListener("click", e => { if (e.target.closest("a")) document.body.classList.remove("drawer"); });
+
+// ---------- reader ----------
+function resolveRef(n, s, rest) { // most specific anchor that exists: a11-6-B, a11-6, a11
+  if (s) {
+    const parts = (rest || "").split(".").filter(Boolean);
+    for (let k = parts.length; k >= 0; k--) { const id = ["a" + n, s, ...parts.slice(0, k)].join("-"); if (IX.idMap.has(id)) return id; }
+  }
+  return IX.chById.has("a" + n) ? "a" + n : null;
+}
+function linkify(h) {
+  h = h.replace(/\b(Articles?)\s+(\d{1,2})((?:\.\d{1,2})?)((?:\.[A-Z0-9]{1,3})*)(?![\w-])/g, (m, w, n, s, rest) => resolveRef(n, s && s.slice(1), rest) ? `<a class="xref" href="#${resolveRef(n, s && s.slice(1), rest)}">${m}</a>` : m);
+  h = h.replace(/(JCAM\s+pages?\s+)(\d{1,2}-\d{1,3})/g, (m, a, p) => IX.pageMap.has(p) ? `${a}<a class="xref" href="#p${p}">${p}</a>` : m);
+  h = h.replace(/\b([CM]-\d{5})\b/g, `<span class="cite" title="NALC arbitration / Materials Reference citation">$1</span>`);
+  return h;
+}
+function markTerms(h, terms) {
+  if (!terms || !terms.length) return h;
+  const re = new RegExp("(" + terms.map(t => esc(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  return h.split(/(<[^>]+>)/).map(p => p.startsWith("<") ? p : p.replace(re, `<mark class="marked">$1</mark>`)).join("");
+}
+function blockHtml(b, bi, ci) {
+  if (b.k === "pg") return `<div class="pgm" id="p${esc(b.pg)}">Page ${esc(b.pg)}</div>`;
+  const id = b.id ? ` id="${esc(b.id)}"` : "";
+  const chip = b.id && /^a\d+-\d+$/.test(b.id) && b.r ? `<span class="ref">${esc(b.r)}</span>` : "";
+  const saved = savedKeys.has(`${ci}:${bi}`) ? `<span class="bm" title="Saved">★</span>` : "";
+  return `<div class="blk ${b.k}"${id} data-b="${bi}">${chip}${saved}${markTerms(linkify(b.h), hlTerms)}</div>`;
+}
+function renderChapter(ci) {
+  const c = ED.chapters[ci]; curCh = ci; LS.set("jcam.lastCh", c.id);
+  let body;
+  if (c.kind === "index" || c.kind === "glossary") {
+    const rows = [];
+    c.blocks.forEach((b, bi) => {
+      if (b.k === "row") {
+        const cells = b.cells.map((x, j) => {
+          const isPg = j === b.cells.length - 1 && /^\d{1,2}-\d{1,3}$/.test(x) && IX.pageMap.has(x);
+          return `<td>${isPg ? `<a href="#p${esc(x)}">${esc(x)}</a>` : esc(x)}</td>`;
+        }).join("");
+        rows.push(`<tr class="l${b.lvl || 0}">${cells}</tr>`);
+      } else if (b.k === "pg") rows.push("");
+      else rows.push(`<tr><td colspan="4" style="padding-top:12px"><b>${markTerms(linkify(b.h), hlTerms)}</b></td></tr>`);
+    });
+    body = `<table class="ix"><tbody>${rows.join("")}</tbody></table>`;
+  } else body = c.blocks.map((b, bi) => blockHtml(b, bi, ci)).join("");
+  const prev = ED.chapters[ci - 1], next = ED.chapters[ci + 1];
+  $("#doc").innerHTML = `<div class="eyebrow">${esc(chLabel(c))} · begins page ${esc(c.page)}</div><h1>${esc(c.title)}</h1>
+    <p class="mute small" style="font-family:Inter,sans-serif">Shaded boxes are National Agreement language; plain text is the joint JCAM explanation. Tap a paragraph to save, cite, or add it to a grievance.</p>${body}
+    <div class="chnav">${prev ? `<a href="#${prev.id}">← ${esc(chLabel(prev))}</a>` : "<span></span>"}${next ? `<a href="#${next.id}">${esc(chLabel(next))} →</a>` : ""}</div>
+    <p class="note">${esc(ED.title)} — unofficial reading copy built from the published PDF${ED.source ? ` (<a href="${/^https:\/\//.test(ED.source) ? esc(ED.source) : "#"}" target="_blank" rel="noopener">original</a>)` : ""}. Check quotes against the official document before filing.</p>`;
+  renderRail();
+}
+
+// paragraph tools
+const tools = document.createElement("div");
+tools.className = "tools";
+tools.innerHTML = `<button data-t="save">☆ Save</button><button data-t="cite">Copy citation</button><button data-t="quote">Copy quote</button><button data-t="griev">+ Grievance</button>`;
+function cur() { const el = tools.closest(".blk"); if (!el) return null; return passageFrom(el); }
+function passageFrom(el) {
+  if (el.dataset.lp) { // local MOU paragraph
+    const [lid, pi, qi] = el.dataset.lp.split(":");
+    const L = lmous.find(x => x.id === lid);
+    return { src: "l", lid, edition: L ? L.title : "Local MOU", ch: L ? L.title : "", pg: "page " + (+pi + 1), ref: "", text: el.textContent.trim(), key: el.dataset.lp };
+  }
+  const bi = +el.dataset.b, b = ED.chapters[curCh].blocks[bi], c = ED.chapters[curCh];
+  return { src: "j", edition: ED.title, chId: c.id, ch: chLabel(c), bi, pg: b.pg, ref: b.r || c.num || "", kind: b.k, text: b.h ? strip(b.h) : (b.cells || []).join(" · "), key: `${curCh}:${bi}` };
+}
+function citeOf(p) { return p.src === "l" ? `${p.edition}, ${p.pg}` : `${p.edition}, p. ${p.pg}${p.ref ? `, Article ${p.ref}` : ""}`; }
+document.addEventListener("click", e => {
+  const tb = e.target.closest(".tools button");
+  if (tb) {
+    e.stopPropagation(); const p = cur(); if (!p) return;
+    const t = tb.dataset.t;
+    if (t === "save") savePassage(p);
+    if (t === "cite") copy(citeOf(p));
+    if (t === "quote") copy(`“${p.text}” (${citeOf(p)})`);
+    if (t === "griev") pickGrievance(p);
+    return;
+  }
+  const blk = e.target.closest("#doc .blk, #lwrap .blk");
+  if (blk && !e.target.closest("a") && !window.getSelection().toString()) {
+    const was = blk.classList.contains("sel");
+    $$(".blk.sel").forEach(x => x.classList.remove("sel"));
+    if (!was) { blk.classList.add("sel"); blk.appendChild(tools); }
+    else tools.remove();
+  }
+});
+
+// ---------- search ----------
+function parseQ(q) {
+  const phrases = [], toks = [];
+  q.replace(/"([^"]+)"|“([^”]+)”|(\S+)/g, (m, a, b, c) => { if (a || b) phrases.push((a || b).toLowerCase()); else if (c.length > 1 || /\d/.test(c)) toks.push(c.toLowerCase()); });
+  return { phrases, toks };
+}
+function jumpsFor(q) {
+  const out = [];
+  let m = q.trim().match(/^(?:art(?:icle)?\.?\s*)?(\d{1,2})(?:\.(\d{1,2}))?((?:\.[A-Za-z0-9]{1,3})*)$/i);
+  if (m) {
+    const sid = m[2] ? resolveRef(m[1], m[2], (m[3] || "").toUpperCase()) : null;
+    if (sid && sid !== "a" + m[1]) out.push({ h: sid, t: `Go to Article ${m[1]}.${m[2]}${m[3] || ""}` });
+    if (IX.chById.has("a" + m[1])) out.push({ h: "a" + m[1], t: `Open Article ${m[1]} — ${ED.chapters[IX.chById.get("a" + m[1])].title}` });
+  }
+  m = q.trim().match(/^p(?:age|g)?\.?\s*(\d{1,2}-\d{1,3})$/i) || q.trim().match(/^(\d{1,2}-\d{1,3})$/);
+  if (m && IX.pageMap.has(m[1])) out.push({ h: "p" + m[1], t: `Go to JCAM page ${m[1]}` });
+  return out;
+}
+function searchAll(q, { kind = "", ci = "" } = {}, limit = 300) {
+  const { phrases, toks } = parseQ(q);
+  if (!phrases.length && !toks.length) return [];
+  const docs = IX.docs.concat(lmouDocs);
+  const res = [];
+  for (const d of docs) {
+    if (kind && (kind === "l" ? d.src !== "l" : d.src === "l" || d.k !== kind)) continue;
+    if (ci !== "" && (d.src === "l" || d.ci !== +ci)) continue;
+    let ok = true, score = 0;
+    for (const p of phrases) { const n = d.lt.split(p).length - 1; if (!n) { ok = false; break; } score += 6 * n; }
+    if (!ok) continue;
+    for (const t of toks) { const n = d.lt.split(t).length - 1; if (!n) { ok = false; break; } score += Math.min(n, 4); }
+    if (!ok) continue;
+    if (d.src === "j") { const b = ED.chapters[d.ci].blocks[d.bi]; if (b.k === "sec" || b.k === "h") score += 8; else if (/^<b>/.test(b.h || "")) { const head = (b.h.match(/^<b>([^<]+)/) || [])[1] || ""; if ([...phrases, ...toks].some(t => head.toLowerCase().includes(t))) score += 6; } }
+    res.push({ d, score });
+  }
+  res.sort((a, b) => b.score - a.score);
+  return res.slice(0, limit);
+}
+function snippet(t, terms, n = 230) {
+  const lt = t.toLowerCase(); let i = -1;
+  for (const x of terms) { i = lt.indexOf(x); if (i >= 0) break; }
+  const s = Math.max(0, i - 80), part = (s ? "…" : "") + t.slice(s, s + n) + (s + n < t.length ? "…" : "");
+  return markTerms(esc(part), terms);
+}
+function runSearch() {
+  const q = $("#q").value.trim();
+  const box = $("#sres");
+  if (!q) { box.innerHTML = `<div class="empty">Type words to find (all must appear), put “quotes” around an exact phrase, or type a reference like <b>8.5.G</b> or <b>p 15-3</b>.</div>`; return; }
+  const jumps = jumpsFor(q);
+  const res = searchAll(q, { kind: $("#fKind").value, ci: $("#fArt").value });
+  const { phrases, toks } = parseQ(q), terms = [...phrases, ...toks];
+  box.innerHTML = jumps.map(j => `<a class="res" href="#${j.h}"><b>${esc(j.t)}</b></a>`).join("") +
+    `<p class="mute small">${res.length >= 300 ? "300+" : res.length} passage${res.length === 1 ? "" : "s"}</p>` +
+    res.map(({ d }) => {
+      if (d.src === "l") return `<a class="res" href="#lmou-${esc(d.lid)}" data-lp="${esc(d.lid)}:${d.pi}"><div class="meta"><span class="tag l">Local MOU</span><span>${esc(d.title)}</span><span>page ${d.pi + 1}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
+      const c = ED.chapters[d.ci], b = c.blocks[d.bi];
+      return `<a class="res" href="#b${d.ci}-${d.bi}"><div class="meta"><span class="tag ${d.k === "c" ? "" : "e"}">${d.k === "c" ? "Contract" : "JCAM"}</span><span>${esc(chLabel(c))}${b.r && b.r !== c.num ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
+    }).join("") || "";
+  hlTerms = terms;
+}
+$("#sform").addEventListener("submit", e => { e.preventDefault(); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
+$("#fKind").addEventListener("change", runSearch); $("#fArt").addEventListener("change", runSearch);
+
+// ---------- persistence for private lists (grievances, saved) ----------
+function privateList(name, onChange) {
+  const key = "jcam." + name;
+  const L = { items: new Map(Object.entries(LS.get(key, {}))), cloud: null, timers: {} };
+  L.all = () => [...L.items.values()];
+  L.persistLocal = () => LS.set(key, Object.fromEntries(L.items));
+  L.put = (it, delay = 0) => {
+    it.updated = Date.now(); L.items.set(it.id, it); L.persistLocal();
+    if (L.cloud) { clearTimeout(L.timers[it.id]); L.timers[it.id] = setTimeout(() => L.cloud.doc(it.id).set(JSON.parse(JSON.stringify(it))).catch(err => toast("Not saved to your account: " + (err.code || "error"))), delay); }
+  };
+  L.del = id => { L.items.delete(id); L.persistLocal(); if (L.cloud) L.cloud.doc(id).delete().catch(() => { }); };
+  L.attach = col => {
+    L.cloud = col; let first = true;
+    col.onSnapshot(snap => {
+      if (snap.metadata.fromCache && first) return;
+      const remote = new Map(snap.docs.map(d => [d.id, { ...d.data() }]));
+      if (first) { // move anything saved only on this device into the account
+        first = false;
+        for (const [id, it] of L.items) if (!remote.has(id)) col.doc(id).set(JSON.parse(JSON.stringify(it))).catch(() => { });
+        for (const [id, it] of L.items) if (!remote.has(id)) remote.set(id, it);
+      }
+      for (const [id, it] of remote) { const mine = L.items.get(id); if (!mine || (it.updated || 0) >= (mine.updated || 0)) L.items.set(id, it); }
+      for (const id of [...L.items.keys()]) if (!remote.has(id)) L.items.delete(id);
+      L.persistLocal(); onChange && onChange(true);
+    }, () => { });
+  };
+  return L;
+}
+
+// ---------- saved passages ----------
+const savedKeys = new Set();
+const SAVED = privateList("saved", () => { refreshSavedKeys(); if (view === "saved") renderSaved(); });
+function refreshSavedKeys() { savedKeys.clear(); if (!ED) return; for (const s of SAVED.all()) if (s.src === "j" && s.edition === ED.title) savedKeys.add(`${IX.chById.get(s.chId)}:${s.bi}`); }
+function savePassage(p) {
+  const ex = SAVED.all().find(s => s.key === p.key && s.edition === p.edition);
+  if (ex) { toast("Already saved"); return; }
+  SAVED.put({ id: uid(), ...p, note: "", created: Date.now() });
+  refreshSavedKeys(); toast("Saved — see the Saved tab");
+  const el = tools.closest(".blk"); if (el && !el.querySelector(".bm")) el.insertAdjacentHTML("afterbegin", `<span class="bm">★</span>`);
+}
+function passageHref(p) {
+  if (p.src === "l") return "#lmou-" + p.lid;
+  if (p.edition === ED.title && IX.chById.has(p.chId)) return `#b${IX.chById.get(p.chId)}-${p.bi}`;
+  return "#" + (p.chId || "read");
+}
+function renderSaved() {
+  const items = SAVED.all().sort((a, b) => b.created - a.created);
+  $("#savedList").innerHTML = items.length ? items.map(s => `<div class="card" data-id="${esc(s.id)}">
+    <div class="res" style="border:0;padding:0;margin:0"><div class="meta"><span class="tag ${s.src === "l" ? "l" : s.kind === "c" ? "" : "e"}">${s.src === "l" ? "Local MOU" : s.kind === "c" ? "Contract" : "JCAM"}</span><span>${esc(citeOf(s))}</span></div>
+    <div class="snip">${esc(s.text.length > 600 ? s.text.slice(0, 600) + "…" : s.text)}</div></div>
+    <label class="fld"><span>Your note</span><textarea data-note style="min-height:60px">${esc(s.note || "")}</textarea></label>
+    <div class="row" style="margin-top:8px"><a class="btn sm" href="${passageHref(s)}">Open</a><button class="btn sm" data-a="quote">Copy quote</button><button class="btn sm" data-a="griev">+ Grievance</button><button class="btn sm" data-a="del">Remove</button></div></div>`).join("")
+    : `<div class="empty">Nothing saved yet. While reading, tap a paragraph and choose ☆ Save.</div>`;
+}
+$("#savedList").addEventListener("input", e => { if (!e.target.matches("[data-note]")) return; const id = e.target.closest("[data-id]").dataset.id, s = SAVED.items.get(id); if (s) { s.note = e.target.value; SAVED.put(s, 800); } });
+$("#savedList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const s = SAVED.items.get(b.closest("[data-id]").dataset.id); if (!s) return;
+  if (b.dataset.a === "quote") copy(`“${s.text}” (${citeOf(s)})`);
+  if (b.dataset.a === "griev") pickGrievance(s);
+  if (b.dataset.a === "del") { SAVED.del(s.id); refreshSavedKeys(); renderSaved(); }
+});
+
+// ---------- grievances ----------
+const GRV = privateList("griev", () => { if (view === "griev") renderGriev(true); });
+let gCur = LS.get("jcam.gCur", null);
+const tplOf = g => TEMPLATES.find(t => t.id === g.tpl) || TEMPLATES[TEMPLATES.length - 1];
+function newGrievance(tplId) {
+  const t = TEMPLATES.find(x => x.id === tplId) || TEMPLATES[TEMPLATES.length - 1];
+  const g = { id: uid(), tpl: t.id, title: t.name, status: "Draft", created: Date.now(), grievant: "", craft: "", station: "", steward: "", supervisor: "", gnum: "", dIncident: "", dLearned: "", dInfA: "", dForA: "", issue: t.issue, facts: "", contentions: "", remedy: t.remedy.map((r, i) => `${i + 1}. ${r}`).join("\n"), docs: t.docs.map(d => ({ t: d, done: false })), cites: [], notes: "" };
+  GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); return g;
+}
+function pickGrievance(p) {
+  const list = GRV.all().sort((a, b) => b.updated - a.updated);
+  modal(`<h3>Add this passage to a grievance</h3><p class="mute small">${esc(citeOf(p))}</p><div class="list">${list.map(g => `<button class="gitem" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="mute small">${esc(g.grievant || "")}</span></button>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><button class="btn pri" data-new>New grievance with this passage</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    c.addEventListener("click", e => {
+      const b = e.target.closest("[data-g],[data-new]"); if (!b) return;
+      const g = b.dataset.new != null ? newGrievance("blank") : GRV.items.get(b.dataset.g);
+      addCite(g, p); closeModal(); toast("Added to “" + g.title + "”");
+    });
+  });
+}
+function addCite(g, p) {
+  if (g.cites.some(c => c.text === p.text)) return;
+  g.cites.push({ src: p.src, edition: p.edition, chId: p.chId || "", lid: p.lid || "", bi: p.bi ?? null, ch: p.ch || "", pg: p.pg, ref: p.ref || "", kind: p.kind || "", text: p.text });
+  GRV.put(g);
+}
+function deadlines(g) {
+  const out = [];
+  const base = { learned: pDate(g.dLearned), infA: pDate(g.dInfA), forA: pDate(g.dForA) };
+  for (const l of TIME_LIMITS) {
+    const d = base[l.from]; if (!d) continue;
+    if (g.tpl === "safety" && l.id === "learned") continue;
+    const due = addDays(d, l.days), left = Math.round((due - today()) / 864e5);
+    out.push({ ...l, due, left });
+  }
+  if (g.tpl === "safety" && base.learned) { const due = addDays(base.learned, 14), left = Math.round((due - today()) / 864e5); out.unshift({ label: "File at Formal Step A (Art. 14.2)", ref: "14.2", note: "within 14 days of notifying the supervisor, if no corrective action was taken during the tour — put the notification date in “Date learned”", due, left }); }
+  return out;
+}
+function assemble(g) {
+  const L = [];
+  L.push(`GRIEVANCE: ${g.title}`, "");
+  const meta = [["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Local grievance #", g.gnum], ["Date(s) of violation", g.dIncident], ["Date learned", g.dLearned], ["Informal Step A discussion", g.dInfA]].filter(x => x[1]);
+  meta.forEach(([k, v]) => L.push(`${k}: ${v}`));
+  L.push("", "ISSUE", g.issue || "", "", "FACTS", g.facts || "", "", "UNION CONTENTIONS", g.contentions || "");
+  if (g.cites.length) {
+    L.push("", "CONTRACT PROVISIONS AND JCAM / LMOU REFERENCES");
+    g.cites.forEach(c => L.push(`- ${c.src === "l" ? `${c.edition}, ${c.pg}` : `${c.ref ? "Article " + c.ref + " — " : ""}${c.edition}, p. ${c.pg}`}: “${c.text}”`));
+  }
+  L.push("", "REMEDY REQUESTED", g.remedy || "");
+  const docs = g.docs.filter(d => d.done);
+  if (docs.length) { L.push("", "DOCUMENTS / EXHIBITS"); docs.forEach((d, i) => L.push(`${i + 1}. ${d.t}`)); }
+  return L.join("\n");
+}
+function infoRequest(g) {
+  const t = tplOf(g);
+  const docs = g.docs.length ? g.docs.map(d => d.t) : t.docs;
+  return `To: ${g.supervisor || "[Supervisor / Manager]"}
+From: ${g.steward || "[Steward]"}, NALC Steward
+Date: ${fDate(today())}
+Re: Request for information${g.gnum ? " — grievance " + g.gnum : ""}
+
+Pursuant to Articles 17 and 31 of the National Agreement, the union requests the following information, which is relevant and necessary to investigate and process a potential grievance concerning ${g.title.toLowerCase()}${g.grievant ? " (" + g.grievant + ")" : ""}${g.dIncident ? ", date(s): " + g.dIncident : ""}:
+
+${docs.map((d, i) => `${i + 1}. ${d}`).join("\n")}
+
+The union also requests steward time on the clock to review this information and interview witnesses, per Article 17.
+
+Please provide the information as soon as possible, or tell me in writing when it will be available. Thank you.
+
+____________________________
+Steward signature`;
+}
+function gField(lbl, f, g, type = "text") { return `<label>${lbl}<input type="${type}" data-f="${f}" value="${esc(g[f] || "")}"></label>`; }
+function gArea(lbl, f, g, hint, rows = 5) { return `<label class="fld"><span>${lbl}${hint ? `<span class="mute small" style="font-weight:400">${hint}</span>` : ""}</span><textarea data-f="${f}" rows="${rows}">${esc(g[f] || "")}</textarea></label>`; }
+function passagesFor(g) {
+  const t = tplOf(g), seen = new Set(), out = [];
+  for (const r of t.refs) { // contract language at each reference
+    const [n, s] = r.split(".");
+    const ci = IX.chById.get("a" + n); if (ci == null) continue;
+    const c = ED.chapters[ci];
+    const inRef = b => !s || (b.r && (b.r === r || b.r.startsWith(r + ".")));
+    let start = c.blocks.findIndex(inRef); if (start < 0) continue;
+    let k = 0;
+    for (let bi = start; bi < c.blocks.length && k < 2; bi++) { const b = c.blocks[bi]; if (b.k === "c" && inRef(b)) { const key = ci + ":" + bi; if (!seen.has(key)) { seen.add(key); out.push({ ci, bi }); k++; } } }
+  }
+  for (const q of t.q) for (const r of searchAll(`"${q}"`, {}, 4)) { if (r.d.src !== "j" || !ED.chapters[r.d.ci].blocks[r.d.bi].h || ED.chapters[r.d.ci].kind === "index") continue; const key = r.d.ci + ":" + r.d.bi; if (!seen.has(key)) { seen.add(key); out.push({ ci: r.d.ci, bi: r.d.bi }); } }
+  return out.slice(0, 12).map(({ ci, bi }) => { const c = ED.chapters[ci], b = c.blocks[bi]; return { src: "j", edition: ED.title, chId: c.id, ch: chLabel(c), bi, pg: b.pg, ref: b.r || c.num || "", kind: b.k, text: strip(b.h) }; });
+}
+function renderGriev(fromRemote) {
+  const w = $("#gwrap");
+  const list = GRV.all().sort((a, b) => b.updated - a.updated);
+  if (fromRemote && w.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) { // keep the field being typed in
+    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list); return;
+  }
+  if (gCur && !GRV.items.has(gCur)) gCur = null;
+  const g = gCur ? GRV.items.get(gCur) : null;
+  if (!g) {
+    w.innerHTML = `<h2>Grievances</h2><p class="mute">Start from a template for a common violation, or a blank form. Drafts are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
+      <div class="grid2"><div><h3>New grievance</h3><div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div></div>
+      <div><h3>Your drafts</h3><div class="list" id="glist">${gListHtml(list)}</div></div></div>`;
+    return;
+  }
+  const t = tplOf(g), dls = deadlines(g), pass = passagesFor(g);
+  w.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn sm" data-a="back">← All grievances</button><div class="row"><select data-f="status" aria-label="Status">${["Draft", "Informal A", "Formal A", "Step B", "Settled", "Withdrawn", "Closed"].map(s => `<option${g.status === s ? " selected" : ""}>${s}</option>`).join("")}</select><button class="btn sm" data-a="del">Delete</button></div></div>
+  <input type="text" data-f="title" value="${esc(g.title)}" aria-label="Grievance title" style="width:100%;font:600 24px/1.2 'Source Serif 4',Georgia,serif;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:6px 0;margin-bottom:12px">
+  <div class="grid2"><div>
+    <div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}${gField("Local grievance #", "gnum", g)}${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}${gField("Informal A discussion", "dInfA", g, "date")}${gField("Formal A decision", "dForA", g, "date")}</div>
+    ${gArea("Issue statement", "issue", g, "Phrase it as a question", 4)}
+    ${gArea("Facts", "facts", g, "Who, what, when, where — specific and provable", 7)}
+    ${gArea("Union contentions", "contentions", g, "Why it violates the contract, citing the passages below", 9)}
+    <div class="fld"><span>Cited passages <span class="mute small" style="font-weight:400">${g.cites.length} — add from the reader, Saved, or the suggestions</span></span>
+      ${g.cites.map((c, i) => `<div class="pass"><div class="meta"><span>${esc(c.src === "l" ? `${c.edition}, ${c.pg}` : `${c.ref ? "Art. " + c.ref + " · " : ""}p. ${c.pg}`)}</span><button class="btn sm" data-uncite="${i}">Remove</button></div>${esc(c.text.length > 500 ? c.text.slice(0, 500) + "…" : c.text)}</div>`).join("") || `<div class="empty" style="padding:14px">No passages cited yet.</div>`}</div>
+    ${gArea("Remedy requested", "remedy", g, "One per line", 5)}
+    ${gArea("Private notes (not in the write-up)", "notes", g, "", 3)}
+    <h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
+    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button></div>
+  </div>
+  <aside class="side">
+    <div class="card"><h3 style="margin-top:0">Time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div><p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
+    <div class="card"><h3 style="margin-top:0">Draft with Claude</h3><p class="small mute">Claude reads your facts, the passages you cited, and searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p><button class="btn pri" data-a="ai" ${S.sample ? "" : "disabled"}>Suggest a draft</button>${S.sample ? "" : `<p class="small mute">Available when this page is opened from Claude.</p>`}</div>
+    <div class="card"><h3 style="margin-top:0">${esc(t.name)}</h3><b class="small">Facts to pin down</b><ul class="small" style="padding-left:18px;margin:6px 0 12px">${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
+      <b class="small">Documents (check the ones you have)</b>${g.docs.map((d, i) => `<label class="chk"><input type="checkbox" data-doc="${i}"${d.done ? " checked" : ""}><span>${esc(d.t)}</span></label>`).join("")}
+      <div class="row" style="margin-top:6px"><input type="text" id="newdoc" placeholder="Add a document" style="flex:1"><button class="btn sm" data-a="adddoc">Add</button></div></div>
+    <div class="card"><h3 style="margin-top:0">Suggested JCAM passages</h3>${pass.map((p, i) => `<div class="pass"><div class="meta"><a href="${passageHref(p)}">${esc(p.ch)}${p.ref && p.ref !== p.ch.replace("Article ", "") ? " · " + esc(p.ref) : ""} · p. ${esc(p.pg)}</a><button class="btn sm" data-cite="${i}">Cite</button></div>${esc(p.text.length > 360 ? p.text.slice(0, 360) + "…" : p.text)}</div>`).join("") || `<p class="mute small">Search the JCAM and use + Grievance on any paragraph.</p>`}</div>
+  </aside></div>`;
+  w._pass = pass;
+}
+function gListHtml(list) { return list.length ? list.map(g => `<button class="gitem${g.id === gCur ? " on" : ""}" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.updated).toLocaleDateString()}</span></button>`).join("") : `<div class="empty">No drafts yet.</div>`; }
+function dlHtml(dls) { return dls.length ? dls.map(d => `<div class="${d.left < 0 ? "late" : ""}"><span><b>${esc(d.label)}</b></span><strong>${fDate(d.due)}</strong><span class="left">${d.left < 0 ? `${-d.left} day${d.left === -1 ? "" : "s"} past` : d.left === 0 ? "Due today" : `${d.left} day${d.left === 1 ? "" : "s"} left`}</span><span class="mute small note">${esc(d.note)}</span></div>`).join("") : `<p class="mute small" style="margin:0">Enter the date learned to see the deadline.</p>`; }
+$("#gwrap").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.tpl) { newGrievance(b.dataset.tpl); renderGriev(); return; }
+  if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); return; }
+  const g = GRV.items.get(gCur); if (!g) return;
+  if (b.dataset.cite != null) { addCite(g, $("#gwrap")._pass[+b.dataset.cite]); renderGriev(); toast("Cited"); return; }
+  if (b.dataset.uncite != null) { g.cites.splice(+b.dataset.uncite, 1); GRV.put(g); renderGriev(); return; }
+  const a = b.dataset.a;
+  if (a === "back") { gCur = null; LS.set("jcam.gCur", null); renderGriev(); }
+  if (a === "del") modal(`<h3>Delete “${esc(g.title)}”?</h3><p>This removes the draft from your account. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = () => { GRV.del(g.id); gCur = null; closeModal(); renderGriev(); });
+  if (a === "copy") copy(assemble(g));
+  if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: (g.title || "grievance").replace(/[^\w -]+/g, "").slice(0, 60) + ".txt", data: assemble(g) }); } catch (err) { toast("Download not saved"); } }
+  if (a === "info") { const txt = infoRequest(g); modal(`<h3>Information request</h3><p class="mute small">Edit as needed, then copy. Keep a dated copy for your file.</p><textarea style="min-height:320px" id="irtxt">${esc(txt)}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-cp>Copy</button><button class="btn" data-close>Close</button></div>`, c => c.querySelector("[data-cp]").onclick = () => copy(c.querySelector("#irtxt").value)); }
+  if (a === "adddoc") { const v = $("#newdoc").value.trim(); if (v) { g.docs.push({ t: v, done: true }); GRV.put(g); renderGriev(); } }
+  if (a === "ai") aiDraft(g);
+});
+$("#gwrap").addEventListener("input", e => {
+  const g = GRV.items.get(gCur); if (!g) return;
+  const f = e.target.dataset.f;
+  if (f) { g[f] = e.target.value; GRV.put(g, 900); if (/^d/.test(f)) $("#gdl").innerHTML = dlHtml(deadlines(g)); const o = $("#gout"); if (o) o.textContent = assemble(g); }
+  if (e.target.dataset.doc != null) { g.docs[+e.target.dataset.doc].done = e.target.checked; GRV.put(g, 400); const o = $("#gout"); if (o) o.textContent = assemble(g); }
+});
+$("#gwrap").addEventListener("change", e => { if (e.target.dataset.f === "status") { const g = GRV.items.get(gCur); g.status = e.target.value; GRV.put(g); } });
+
+function passagesForAi(q, n = 8) {
+  return searchAll(q, {}, n + 4).filter(({ d }) => d.src === "l" || ED.chapters[d.ci].kind !== "index").slice(0, n).map(({ d }) => {
+    if (d.src === "l") return { source: "Local MOU: " + d.title, page: d.pi + 1, text: d.t.slice(0, 900) };
+    const c = ED.chapters[d.ci], b = c.blocks[d.bi];
+    return { source: ED.title, page: b.pg, article: chLabel(c), section: b.r || "", type: d.k === "c" ? "contract language" : "JCAM explanation", text: d.t.slice(0, 900) };
+  });
+}
+async function aiDraft(g) {
+  const t = tplOf(g);
+  const pass = passagesFor(g).slice(0, 8).map(p => ({ article: p.ch, section: p.ref, page: p.pg, text: p.text.slice(0, 900) }));
+  const input = `You are helping a union steward (NALC, city letter carriers) write the union's side of a grievance for the Joint Step A form.
+Rules:
+- Use ONLY the JCAM, contract and Local MOU text given below or returned by the search_jcam tool as authority. Cite each point as (JCAM p. X-Y, Article N.N) or (LMOU, page N).
+- Never invent facts, dates, names, case numbers or arbitration citations. Where a fact is missing, write [what is needed] in brackets.
+- Write in plain, firm, factual language in the union's voice. Contentions should be numbered and each tie a fact to a provision.
+- Return JSON only: {"issue": string, "facts": string, "contentions": string, "remedy": string (numbered lines), "missing": [questions the steward should answer]}.
+
+Grievance type: ${t.name}
+Current fields:
+${JSON.stringify({ title: g.title, grievant: g.grievant, craft: g.craft, station: g.station, datesOfViolation: g.dIncident, dateLearned: g.dLearned, issue: g.issue, facts: g.facts, contentions: g.contentions, remedy: g.remedy, documentsOnHand: g.docs.filter(d => d.done).map(d => d.t) }, null, 1)}
+
+Passages the steward cited:
+${JSON.stringify(g.cites.map(c => ({ source: c.edition, page: c.pg, section: c.ref, text: c.text.slice(0, 1200) })), null, 1)}
+
+Suggested passages for this type of grievance:
+${JSON.stringify(pass, null, 1)}`;
+  modal(`<h3>Drafting with Claude…</h3><div class="prog"><i style="width:35%"></i></div><p class="mute small" id="aist">Reading the facts and the JCAM.</p><div class="row" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+  const ctl = new AbortController(); const stop = () => ctl.abort();
+  $("#modal").addEventListener("click", function h(e) { if (e.target.closest("[data-close]")) { stop(); this.removeEventListener("click", h); } });
+  const tools = [{ name: "search_jcam", description: "Search the JCAM (and the branch's Local MOUs) for passages. Use specific words or a quoted phrase. Returns up to 8 passages with page and section.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: ({ query }) => { const st = $("#aist"); if (st) st.textContent = "Searching: " + query; return passagesForAi(query); } }];
+  let out;
+  try {
+    if (typeof S.sample.json === "function") out = await S.sample.json(input, { tools, signal: ctl.signal });
+    else { const r = await S.sample(input, { tools, signal: ctl.signal }); out = JSON.parse((r.text.match(/\{[\s\S]*\}/) || ["{}"])[0]); }
+  } catch (err) {
+    if (ctl.signal.aborted) return;
+    modal(`<h3>Couldn't draft right now</h3><p>${esc(err && err.code === "rate_limited" ? "Too many requests — wait a minute and try again." : err && err.code === "not_granted" ? "Claude isn't available on this page." : "Something went wrong. Try again.")}</p><button class="btn" data-close>Close</button>`); return;
+  }
+  if (!out || typeof out !== "object") { modal(`<h3>No draft came back</h3><button class="btn" data-close>Close</button>`); return; }
+  const parts = ["issue", "facts", "contentions", "remedy"].filter(k => typeof out[k] === "string" && out[k].trim());
+  modal(`<h3>Suggested draft</h3><p class="mute small">Review every line against your facts before using it.</p>
+    ${parts.map(k => `<div class="fld"><span><b>${k[0].toUpperCase() + k.slice(1)}</b><span class="row"><button class="btn sm" data-use="${k}" data-m="r">Replace</button><button class="btn sm" data-use="${k}" data-m="a">Append</button></span></span><textarea data-k="${k}" rows="6">${esc(out[k])}</textarea></div>`).join("")}
+    ${Array.isArray(out.missing) && out.missing.length ? `<h3>Still needed</h3><ul class="small">${out.missing.map(m => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
+    <div class="row" style="margin-top:12px"><button class="btn pri" data-all>Use all (replace)</button><button class="btn" data-close>Close</button></div>`, c => {
+    c.addEventListener("click", e => {
+      const u = e.target.closest("[data-use],[data-all]"); if (!u) return;
+      const keys = u.dataset.all != null ? parts : [u.dataset.use];
+      for (const k of keys) { const v = c.querySelector(`[data-k="${k}"]`).value; g[k] = u.dataset.m === "a" && g[k] ? g[k].trimEnd() + "\n\n" + v : v; }
+      GRV.put(g); renderGriev(); toast("Draft inserted"); if (u.dataset.all != null) closeModal();
+    });
+  });
+}
+
+// ---------- local MOUs ----------
+let lmous = [], lmouPages = {}, lmouDocs = [], lCur = null, lDraft = null;
+function rebuildLmouDocs() {
+  lmouDocs = [];
+  for (const L of lmous) (lmouPages[L.id] || []).forEach((t, pi) => { if (t) lmouDocs.push({ src: "l", lid: L.id, title: L.title, pi, k: "l", t, lt: t.toLowerCase() }); });
+}
+function lmouLocalLoad() { lmous = LS.get("jcam.lmous", []); lmouPages = LS.get("jcam.lmouPages", {}); rebuildLmouDocs(); }
+function lmouLocalSave() { LS.set("jcam.lmous", lmous); LS.set("jcam.lmouPages", lmouPages); }
+async function lmouCloudAttach() {
+  S.db.collection("lmous").onSnapshot(async snap => {
+    if (snap.metadata.fromCache) return;
+    const metas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    for (const m of metas) if (!lmouPages[m.id] || lmouPages[m.id].length !== m.pages || (lmous.find(x => x.id === m.id) || {}).updated !== m.updated) {
+      try { const ps = await S.db.doc("lmous/" + m.id).collection("pages").get(); const arr = []; ps.docs.forEach(d => { const x = d.data(); arr[x.n] = x.text || ""; }); lmouPages[m.id] = arr; } catch (e) { }
+    }
+    lmous = metas.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    rebuildLmouDocs(); if (view === "lmou" && !lDraft) renderLmou();
+  }, () => { });
+}
+function paraSplit(t) { return t.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean); }
+function renderLmou() {
+  const w = $("#lwrap");
+  if (lDraft) return renderLmouDraft();
+  const L = lCur ? lmous.find(x => x.id === lCur) : null;
+  const canAdd = S.canEdit !== false;
+  if (!L) {
+    w.innerHTML = `<h2>Local Memorandums of Understanding</h2>
+    <p class="mute" style="max-width:62ch">Add your branch's LMOU from a PDF or from photos of the pages. Text PDFs are read directly; scanned pages and photos are transcribed by Claude for you to check. Once saved, LMOU text shows up in Search and can be cited in grievances.</p>
+    ${canAdd ? `<p><button class="btn pri" data-a="new">Add an LMOU</button></p>` : ""}
+    <div class="list">${lmous.map(x => `<button class="gitem" data-l="${esc(x.id)}"><b>${esc(x.title)}</b><span class="mute small">${(lmouPages[x.id] || []).length} pages</span><span class="mute small">${esc([x.office, x.effective].filter(Boolean).join(" · "))}</span></button>`).join("") || `<div class="empty">No local MOUs yet. When you have yours, add the PDF or photos here.</div>`}</div>`;
+    return;
+  }
+  const pages = lmouPages[L.id] || [];
+  w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button>${canAdd ? `<div class="row"><button class="btn sm" data-a="edit">Edit text</button><button class="btn sm" data-a="ldel">Delete</button></div>` : ""}</div>
+    <article class="doc"><div class="eyebrow">Local MOU${L.office ? " · " + esc(L.office) : ""}${L.effective ? " · " + esc(L.effective) : ""}</div><h1>${esc(L.title)}</h1>
+    ${(L.files || []).length ? `<p class="small" style="font-family:Inter,sans-serif">Originals: ${L.files.map(f => `<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
+    ${pages.map((t, pi) => `<div class="pgm" id="lp-${pi}">Page ${pi + 1}</div>` + paraSplit(t || "").map((p, qi) => `<div class="blk e" data-lp="${esc(L.id)}:${pi}:${qi}">${markTerms(esc(p).replace(/\n/g, "<br>"), hlTerms)}</div>`).join("")).join("")}</article>`;
+}
+function renderLmouDraft() {
+  const d = lDraft, w = $("#lwrap");
+  w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="cancel">← Cancel</button></div>
+  <h2>${d.id ? "Edit" : "Add a"} local MOU</h2>
+  <div class="form" style="max-width:760px"><label>Title<input type="text" data-d="title" value="${esc(d.title)}" placeholder="e.g. Branch LMOU 2025–2028"></label><label>Installation / office<input type="text" data-d="office" value="${esc(d.office)}"></label><label>Effective dates<input type="text" data-d="effective" value="${esc(d.effective)}"></label></div>
+  ${d.id ? "" : `<div class="card" style="margin:16px 0;max-width:760px"><b>Files</b><p class="small mute">PDF, JPEG or PNG; several at once is fine (pages are kept in the order chosen).${S.sample ? "" : " Photos need Claude to transcribe them — open this page from Claude, or paste the text by hand below."}</p>
+    <input type="file" id="lfiles" multiple accept="application/pdf,image/jpeg,image/png,image/webp"><div id="lprog" class="small mute" style="margin-top:8px"></div></div>`}
+  <div id="lpages">${d.pages.map((p, i) => `<div class="fld"><span>Page ${i + 1} <span class="mute small" style="font-weight:400">${esc(p.how || "")}</span></span><textarea data-p="${i}" rows="10">${esc(p.text)}</textarea></div>`).join("")}</div>
+  <div class="row" style="margin:12px 0"><button class="btn" data-a="addpage">Add a blank page</button><button class="btn pri" data-a="lsave" ${d.busy ? "disabled" : ""}>Save LMOU</button></div>`;
+}
+async function getPdfjs() {
+  if (!getPdfjs.p) getPdfjs.p = import("./lib/pdf.min.js").then(m => { m.GlobalWorkerOptions.workerSrc = new URL("lib/pdf.worker.min.js", document.baseURI).href; return m; });
+  return getPdfjs.p;
+}
+async function toJpeg(src, max = 2000) {
+  const img = src instanceof HTMLCanvasElement ? src : await createImageBitmap(src);
+  const sc = Math.min(1, max / Math.max(img.width, img.height));
+  const cv = document.createElement("canvas"); cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  return new Promise(r => cv.toBlob(r, "image/jpeg", 0.85));
+}
+async function transcribe(blob) {
+  if (!S.sample || !S.sampleImages) return { text: "", how: "needs text — paste it here" };
+  const r = await S.sample("Transcribe all the text on this page of a Local Memorandum of Understanding between a Postal Service installation and a letter carrier union branch. Keep item numbers, headings and line breaks between paragraphs (a blank line between paragraphs). Output only the transcribed text. Write [illegible] for words you cannot read.", { images: [blob] });
+  return { text: (r.text || "").trim(), how: "transcribed by Claude — check it against the original" };
+}
+async function processFiles(files) {
+  const d = lDraft, prog = $("#lprog");
+  d.files = [...files];
+  for (const f of files) {
+    if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+      const pdfjs = await getPdfjs();
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+      for (let i = 1; i <= doc.numPages; i++) {
+        prog.textContent = `${f.name}: page ${i} of ${doc.numPages}`;
+        const pg = await doc.getPage(i), tc = await pg.getTextContent();
+        let text = ""; for (const it of tc.items) text += it.str + (it.hasEOL ? "\n" : "");
+        text = text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        if (text.replace(/\s/g, "").length > 60) d.pages.push({ text, how: `${f.name} p.${i} — text layer` });
+        else {
+          const vp = pg.getViewport({ scale: 2 }), cv = document.createElement("canvas"); cv.width = vp.width; cv.height = vp.height;
+          await pg.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+          prog.textContent = `${f.name}: transcribing scanned page ${i}…`;
+          try { const r = await transcribe(await toJpeg(cv)); d.pages.push({ text: r.text, how: `${f.name} p.${i} — ${r.how}` }); }
+          catch (e) { d.pages.push({ text: "", how: `${f.name} p.${i} — transcription failed; paste the text` }); }
+        }
+        renderLmouPagesOnly();
+      }
+    } else if (/^image\//.test(f.type)) {
+      prog.textContent = `Transcribing ${f.name}…`;
+      try { const r = await transcribe(await toJpeg(f)); d.pages.push({ text: r.text, how: `${f.name} — ${r.how}` }); }
+      catch (e) { d.pages.push({ text: "", how: `${f.name} — transcription failed; paste the text` }); }
+      renderLmouPagesOnly();
+    }
+  }
+  prog.textContent = `Done: ${d.pages.length} page(s). Check the text, then Save.`;
+}
+function renderLmouPagesOnly() { const box = $("#lpages"); if (box) box.innerHTML = lDraft.pages.map((p, i) => `<div class="fld"><span>Page ${i + 1} <span class="mute small" style="font-weight:400">${esc(p.how || "")}</span></span><textarea data-p="${i}" rows="10">${esc(p.text)}</textarea></div>`).join(""); }
+async function saveLmou() {
+  const d = lDraft;
+  if (!d.title.trim()) { toast("Give it a title"); return; }
+  d.busy = true; const btn = $('[data-a="lsave"]'); if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+  const id = d.id || uid();
+  const prev = lmous.find(x => x.id === id);
+  const meta = { title: d.title.trim(), office: d.office.trim(), effective: d.effective.trim(), files: prev ? prev.files || [] : [], pages: d.pages.length, updated: Date.now(), created: prev ? prev.created : Date.now() };
+  const texts = d.pages.map(p => p.text);
+  try {
+    if (S.db) {
+      if (S.assets && d.files) for (const f of d.files) { try { const a = await S.assets.upload(f); meta.files.push({ id: a.id, name: f.name }); } catch (e) { toast("Couldn't store original " + f.name); } }
+      for (let i = 0; i < texts.length; i++) await S.db.doc(`lmous/${id}/pages/${String(i).padStart(4, "0")}`).set({ n: i, text: texts[i] });
+      const oldN = prev ? prev.pages : 0; for (let i = texts.length; i < oldN; i++) await S.db.doc(`lmous/${id}/pages/${String(i).padStart(4, "0")}`).delete();
+      await S.db.doc("lmous/" + id).set(meta);
+    }
+    lmous = lmous.filter(x => x.id !== id).concat([{ id, ...meta }]); lmouPages[id] = texts;
+    if (!S.db) lmouLocalSave();
+    rebuildLmouDocs(); lDraft = null; lCur = id; renderLmou(); toast(S.db ? "LMOU saved" : "LMOU saved on this device");
+  } catch (e) { d.busy = false; toast(e && e.code === "quota_exceeded" ? "Storage is full" : "Couldn't save — you may need editor access"); if (btn) { btn.disabled = false; btn.textContent = "Save LMOU"; } }
+}
+$("#lwrap").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.l) { lCur = b.dataset.l; renderLmou(); return; }
+  const a = b.dataset.a;
+  if (a === "new") { lDraft = { title: "", office: "", effective: "", pages: [] }; renderLmou(); }
+  if (a === "list") { lCur = null; renderLmou(); }
+  if (a === "cancel") { lDraft = null; renderLmou(); }
+  if (a === "addpage") { lDraft.pages.push({ text: "", how: "typed" }); renderLmouPagesOnly(); }
+  if (a === "lsave") saveLmou();
+  if (a === "edit") { const L = lmous.find(x => x.id === lCur); lDraft = { id: L.id, title: L.title, office: L.office || "", effective: L.effective || "", pages: (lmouPages[L.id] || []).map(t => ({ text: t, how: "" })) }; renderLmou(); }
+  if (a === "ldel") { const L = lmous.find(x => x.id === lCur); modal(`<h3>Delete “${esc(L.title)}”?</h3><p>This removes its text and stored originals for everyone using this page. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
+    closeModal();
+    if (S.db) { try { for (let i = 0; i < (L.pages || 0); i++) await S.db.doc(`lmous/${L.id}/pages/${String(i).padStart(4, "0")}`).delete(); await S.db.doc("lmous/" + L.id).delete(); if (S.assets) for (const f of L.files || []) await S.assets.delete(f.id).catch(() => { }); } catch (err) { toast("Couldn't delete"); return; } }
+    lmous = lmous.filter(x => x.id !== L.id); delete lmouPages[L.id]; if (!S.db) lmouLocalSave(); rebuildLmouDocs(); lCur = null; renderLmou();
+  }); }
+});
+$("#lwrap").addEventListener("input", e => {
+  if (!lDraft) return;
+  if (e.target.dataset.d) lDraft[e.target.dataset.d] = e.target.value;
+  if (e.target.dataset.p != null) lDraft.pages[+e.target.dataset.p].text = e.target.value;
+});
+$("#lwrap").addEventListener("change", e => { if (e.target.id === "lfiles" && e.target.files.length) processFiles(e.target.files).catch(err => { $("#lprog").textContent = "Couldn't read a file: " + (err.message || err); }); });
+
+// ---------- editions ----------
+let edList = [], edCfg = null, edImport = null;
+function chHash(c) { let h = 0; const s = c.blocks.map(b => b.h || (b.cells || []).join("|")).join("\n"); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; }
+function compareEd(a, b) {
+  const ma = new Map(a.chapters.map(c => [c.id, c])), mb = new Map(b.chapters.map(c => [c.id, c])), rows = [];
+  for (const c of b.chapters) { const o = ma.get(c.id); rows.push({ id: c.id, t: chLabel(c) + (c.kind === "article" ? " — " + c.title : ""), s: !o ? "new" : chHash(o) === chHash(c) ? "same" : "changed" }); }
+  for (const c of a.chapters) if (!mb.has(c.id)) rows.push({ id: c.id, t: chLabel(c), s: "removed" });
+  return rows;
+}
+function themeNow() { try { return localStorage.getItem(THEME_KEY) || "system"; } catch (e) { return "system"; } }
+function renderEd() {
+  const w = $("#edwrap"), canAdmin = S.canEdit !== false;
+  const arts = ED.chapters.filter(c => c.kind === "article").length;
+  const th = themeNow(), none = !ED.chapters.length;
+  w.innerHTML = `<h2>Settings</h2>
+  ${none ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:16px"><b>Load the JCAM to get started.</b><p class="small" style="margin:6px 0 0">${SH ? "Download it straight from the union's website below, or choose a PDF you already have." : "Choose the JCAM PDF below."} It's read on this device in under a minute.</p></div>` : ""}
+  <h3>Appearance</h3>
+  <div class="row" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk" style="padding:6px 14px;border:1px solid var(--line);border-radius:8px;align-items:center"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
+  ${SH ? `<h3>Drafting with Claude</h3><div class="card"><p class="small" style="margin-top:0">${SH.health.ai ? `On — using <b>${esc(SH.health.model)}</b>${SH.health.keySaved ? " with the API key saved here" : " with the server's own credentials"}.` : "Off. Add an Anthropic API key to turn on grievance drafting and photo transcription. The key stays on this server/computer and is never sent to the browser."}</p>
+    <div class="row"><input type="text" id="apikey" placeholder="${SH.health.keySaved ? "Replace saved key…" : "sk-ant-…"}" autocomplete="off" style="flex:1;min-width:220px"><button class="btn" data-a="savekey">Save key</button>${SH.health.keySaved ? `<button class="btn" data-a="clearkey">Remove key</button>` : ""}</div></div>` : ""}
+  <h3>JCAM edition</h3>
+  ${none ? "" : `<div class="card"><b>${esc(ED.title)}</b> <span class="mute small">in use${EDKEY === "builtin" ? " · built in" : ""}</span><p class="small mute" style="margin:6px 0 0">${ED.pages.length} pages · ${arts} articles${ED.built ? " · built " + esc(ED.built) : ""}</p></div>`}
+  <h3>When a new JCAM comes out</h3>
+  <ol class="small" style="max-width:62ch;padding-left:20px"><li>${SH ? "Paste the link to the new PDF on nalc.org below, or download it and choose the file." : "Download the new JCAM PDF from the union's website."}</li><li>It is read on your device, usually in under a minute.</li><li>Look over the list of what changed, then switch to it${S.db && S.assets ? " for everyone who uses this page" : ""}.</li></ol>
+  <p class="small mute" style="max-width:62ch">Saved passages and grievance citations keep the edition they came from, so older grievances still quote the text that applied at the time.</p>
+  ${canAdmin ? `<div class="card">${SH ? `<div class="row" style="margin-bottom:10px"><input type="text" id="edurl" value="${esc(OFFICIAL_PDF)}" aria-label="JCAM PDF link" style="flex:1;min-width:240px"><button class="btn pri" data-a="fetchpdf">Download and read</button></div><p class="small mute" style="margin:0 0 8px">or choose a file:</p>` : ""}<input type="file" id="edfile" accept="application/pdf"><div class="prog" style="margin-top:10px"><i id="edbar"></i></div><p class="small mute" id="edmsg"></p><div id="edres"></div></div>` : `<p class="mute small">Only editors of this page can add editions.</p>`}
+  <h3>Available editions</h3><div class="list">
+    ${S.builtinOk ? `<div class="gitem"><b>Built-in edition</b><button class="btn sm" data-use="builtin" ${EDKEY === "builtin" ? "disabled" : ""}>Use</button></div>` : ""}
+    ${edList.map(x => `<div class="gitem"><b>${esc(x.title)}</b><span class="row">${canAdmin ? `<button class="btn sm" data-use="${esc(x.id)}" ${EDKEY === x.id ? "disabled" : ""}>Use</button><button class="btn sm" data-edel="${esc(x.id)}">Remove</button>` : ""}</span><span class="mute small">${esc(x.built || "")} · ${x.where === "device" ? "this device only" : "shared"}</span></div>`).join("")}
+  </div>`;
+}
+async function importPdf(file, source = "") {
+  const bar = $("#edbar"), msg = $("#edmsg"), res = $("#edres");
+  msg.textContent = "Loading the PDF reader…";
+  const pdfjs = await getPdfjs();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), fontExtraProperties: true }).promise;
+  const ed = await parseJcam(doc, { onProgress: (i, n) => { bar.style.width = (100 * i / n) + "%"; msg.textContent = `Reading page ${i} of ${n}`; } });
+  ed.title = await editionTitleFromDoc(doc); ed.built = isoDay(today()); ed.source = source;
+  const arts = ed.chapters.filter(c => c.kind === "article");
+  if (arts.length < 10) { msg.textContent = `Only ${arts.length} articles were found. This doesn't look like a JCAM PDF, or its layout changed enough that the reader needs updating — ask Claude to update the parser.`; return; }
+  const diff = ED.chapters.length ? compareEd(ED, ed) : [], changed = diff.filter(r => r.s !== "same");
+  edImport = ed;
+  msg.textContent = `${ed.title}: ${ed.pages.length} pages, ${arts.length} articles.`;
+  res.innerHTML = (ED.chapters.length ? `<h3>Compared with ${esc(ED.title)}</h3><p class="small">${changed.length ? `${changed.length} part${changed.length === 1 ? "" : "s"} differ:` : "No text differences found."}</p>
+   <ul class="small">${changed.map(r => `<li><span class="tag ${r.s === "changed" ? "" : "l"}">${r.s}</span> ${esc(r.t)}</li>`).join("")}</ul>` : "") +
+   `<div class="row">${S.db && S.assets ? `<button class="btn pri" data-imp="shared">Save and use for everyone</button>` : ""}<button class="btn${S.db && S.assets ? "" : " pri"}" data-imp="device">Use on this device only</button></div>`;
+}
+async function useEdition(key, ed, device) {
+  const wasEmpty = !ED || !ED.chapters.length;
+  EDKEY = key; prepare(ed); refreshSavedKeys(); LS.set("jcam.edition", device ? key : null);
+  if (wasEmpty) location.hash = "a1"; else route();
+  toast("Now reading " + ed.title);
+}
+$("#v-ed").addEventListener("change", e => {
+  if (e.target.id === "edfile" && e.target.files[0]) importPdf(e.target.files[0]).catch(err => { $("#edmsg").textContent = "Couldn't read that PDF: " + (err.message || err); });
+  if (e.target.name === "theme") { try { localStorage.setItem(THEME_KEY, e.target.value); } catch (err) { } if (e.target.value === "system") document.documentElement.removeAttribute("data-theme"); applyTheme(); }
+});
+$("#v-ed").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.a === "fetchpdf") {
+    const u = $("#edurl").value.trim(); b.disabled = true; $("#edmsg").textContent = "Downloading…";
+    try {
+      const r = await fetch("api/fetch-pdf?url=" + encodeURIComponent(u));
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "HTTP " + r.status); }
+      await importPdf(await r.blob(), u);
+    } catch (err) { $("#edmsg").textContent = "Couldn't download: " + (err.message || err); }
+    b.disabled = false; return;
+  }
+  if (b.dataset.a === "savekey" || b.dataset.a === "clearkey") {
+    const key = b.dataset.a === "clearkey" ? "" : $("#apikey").value.trim();
+    if (b.dataset.a === "savekey" && !key) return;
+    try {
+      const r = await fetch("api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: key }) });
+      const j = await r.json();
+      const h = await (await fetch("api/health", { cache: "no-store" })).json();
+      SH = makeCaps(h); S.sample = SH.sample; S.sampleImages = !!SH.sample;
+      toast(j.ai ? "Claude drafting is on" : "Key removed"); renderEd();
+    } catch (err) { toast("Couldn't save the key"); }
+    return;
+  }
+  if (b.dataset.imp && edImport) {
+    const ed = edImport, id = "ed-" + uid();
+    b.disabled = true;
+    if (b.dataset.imp === "shared") {
+      try {
+        const a = await S.assets.upload(new Blob([JSON.stringify(ed)], { type: "application/json" }));
+        await S.db.doc("editions/" + id).set({ title: ed.title, built: ed.built, assetId: a.id, pages: ed.pages.length });
+        await S.db.doc("config/main").set({ current: id, updated: Date.now() });
+        await useEdition(id, ed, false);
+      } catch (err) { toast("Couldn't save the edition: " + (err.code || "error")); b.disabled = false; }
+    } else {
+      try { await idb.put(id, ed); } catch (err) { }
+      const dl = LS.get("jcam.devEds", []); dl.push({ id, title: ed.title, built: ed.built, where: "device" }); LS.set("jcam.devEds", dl);
+      edList.push({ id, title: ed.title, built: ed.built, where: "device" }); await useEdition(id, ed, true);
+    }
+    edImport = null; return;
+  }
+  if (b.dataset.use) {
+    const k = b.dataset.use;
+    if (k === "builtin") { if (S.db && S.canEdit !== false && edCfg && edCfg.current !== "builtin") await S.db.doc("config/main").set({ current: "builtin", updated: Date.now() }).catch(() => { }); LS.set("jcam.edition", null); await loadBuiltin(); return; }
+    const x = edList.find(y => y.id === k); if (!x) return;
+    const ed = await loadEditionRecord(x); if (!ed) { toast("Couldn't load that edition"); return; }
+    if (x.where !== "device" && S.db) await S.db.doc("config/main").set({ current: k, updated: Date.now() }).catch(() => { });
+    await useEdition(k, ed, x.where === "device");
+  }
+  if (b.dataset.edel) {
+    const x = edList.find(y => y.id === b.dataset.edel); if (!x) return;
+    modal(`<h3>Remove ${esc(x.title)}?</h3><p>${x.where === "device" ? "It will be removed from this device." : "It will be removed for everyone using this page."}</p><div class="row"><button class="btn pri" data-yes>Remove</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
+      closeModal();
+      if (x.where === "device") { await idb.del(x.id); LS.set("jcam.devEds", LS.get("jcam.devEds", []).filter(y => y.id !== x.id)); edList = edList.filter(y => y.id !== x.id); }
+      else { try { await S.db.doc("editions/" + x.id).delete(); if (S.assets && x.assetId) await S.assets.delete(x.assetId).catch(() => { }); } catch (err) { toast("Couldn't remove"); return; } }
+      if (EDKEY === x.id) await loadBuiltin(); else renderEd();
+    });
+  }
+});
+async function loadEditionRecord(x) {
+  try { if (x.where === "device") return await idb.get(x.id); return await fetchJson("/_blob/" + encodeURIComponent(x.assetId)); } catch (e) { return null; }
+}
+async function loadBuiltin(onProg) {
+  const ed = await fetchJson("editions/jcam-2025-12.json", onProg);
+  EDKEY = "builtin"; prepare(ed); refreshSavedKeys(); if (view) route();
+}
+
+// ---------- router ----------
+let view = "";
+function setView(v) {
+  view = v;
+  $$(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
+  $$("#tabs a").forEach(a => { if (a.dataset.v === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+}
+function goBlock(ci, el) {
+  if (curCh !== ci || hlTerms) renderChapter(ci);
+  const t = typeof el === "string" ? document.getElementById(el) : el;
+  requestAnimationFrame(() => { if (t) { t.scrollIntoView({ block: "start" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); } else window.scrollTo(0, 0); });
+}
+function route() {
+  if (!ED) return;
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "search") { setView("search"); runSearch(); return; }
+  if (h === "saved") { setView("saved"); renderSaved(); return; }
+  if (h === "grievances") { setView("griev"); renderGriev(); return; }
+  if (h === "lmou") { setView("lmou"); renderLmou(); return; }
+  if (h.startsWith("lmou-")) { setView("lmou"); lCur = h.slice(5); lDraft = null; renderLmou(); return; }
+  if (h === "settings" || h === "editions") { setView("ed"); renderEd(); return; }
+  if (!ED.chapters.length) { if (location.hash !== "#settings") location.hash = "settings"; else { setView("ed"); renderEd(); } return; }
+  setView("read");
+  const fromSearch = hlTerms;
+  let m;
+  if (IX.chById.has(h)) { hlTerms = null; renderChapter(IX.chById.get(h)); window.scrollTo(0, 0); return; }
+  if (IX.idMap.has(h)) { const { ci } = IX.idMap.get(h); if (!fromSearch) hlTerms = null; goBlock(ci, h); return; }
+  if ((m = h.match(/^p(.+)$/)) && IX.pageMap.has(m[1])) { hlTerms = null; goBlock(IX.pageMap.get(m[1]).ci, "p" + m[1]); return; }
+  if ((m = h.match(/^b(\d+)-(\d+)$/)) && ED.chapters[+m[1]]) { const ci = +m[1]; renderChapter(ci); const el = $(`#doc .blk[data-b="${m[2]}"]`); goBlock(ci, el); return; }
+  hlTerms = null;
+  const last = LS.get("jcam.lastCh", "a1");
+  renderChapter(IX.chById.get(last) ?? IX.chById.get("a1") ?? 0);
+}
+window.addEventListener("hashchange", () => { route(); });
+$("#edBadge").addEventListener("click", () => { location.hash = "settings"; });
+
+// ---------- start ----------
+const prog = (g, t) => { const bar = $("#lbar"); if (!bar) return; bar.style.width = (t ? 100 * g / t : Math.min(95, g / 15000)) + "%"; $("#lmsg").textContent = `${(g / 1048576).toFixed(1)} MB${t ? " of " + (t / 1048576).toFixed(1) + " MB" : ""}`; };
+async function start() {
+  const health = await detectSelfhost();
+  if (health) { SH = makeCaps(health); $("#q").placeholder = "Search the JCAM and local MOUs"; }
+  else lmouLocalLoad();
+  const devKey = LS.get("jcam.edition", null);
+  edList = LS.get("jcam.devEds", []);
+  let loaded = false;
+  if (devKey && devKey !== "builtin") {
+    const x = edList.find(y => y.id === devKey);
+    if (x) { const ed = await loadEditionRecord(x); if (ed) { EDKEY = devKey; prepare(ed); loaded = true; } }
+  }
+  if (SH) { // local server answers at once: use its shared edition setting before anything else
+    await connect(true);
+    if (!loaded && edCfg && edCfg.current && edCfg.current !== "builtin") {
+      try { const rec = await S.db.doc("editions/" + edCfg.current).get(); if (rec.exists) { const ed = await loadEditionRecord({ id: edCfg.current, where: "shared", ...rec.data() }); if (ed) { EDKEY = edCfg.current; prepare(ed); loaded = true; } } } catch (e) { }
+    }
+  }
+  if (!loaded) {
+    try { const ed = await fetchJson("editions/jcam-2025-12.json", prog); EDKEY = "builtin"; prepare(ed); }
+    catch (e) { S.builtinOk = false; EDKEY = "none"; prepare(structuredClone(EMPTY_ED)); }
+  }
+  $("#loading") && $("#loading").remove();
+  refreshSavedKeys();
+  route();
+  if (!SH) connect();
+}
+async function connect(local) {
+  const [db, user, assets, sample, downloads] = await Promise.all([cap("db"), cap("user"), cap("assets"), cap("sample"), cap("downloads")]);
+  S.assets = assets; S.sample = sample; S.downloads = downloads;
+  if (sample) { try { S.sampleImages = !!(await sample.limits()).images; } catch (e) { S.sampleImages = false; } }
+  if (user) { try { S.uid = await user.id(); } catch (e) { } try { S.canEdit = await user.canEdit(); } catch (e) { S.canEdit = null; } }
+  if (db) {
+    S.db = db;
+    if (S.uid) {
+      const base = db.doc("data/users/" + S.uid + "/lists");
+      GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved"));
+    }
+    lmouCloudAttach();
+    db.collection("editions").onSnapshot(snap => {
+      if (snap.metadata.fromCache) return;
+      edList = LS.get("jcam.devEds", []).concat(snap.docs.map(d => ({ id: d.id, where: "shared", ...d.data() })));
+      if (view === "ed") renderEd();
+    }, () => { });
+    if (local) { try { const c = await db.doc("config/main").get(); edCfg = c.exists ? c.data() : null; } catch (e) { } }
+    db.doc("config/main").onSnapshot(async snap => {
+      if (snap.metadata.fromCache) return;
+      edCfg = snap.exists ? snap.data() : null;
+      if (!ED) return;
+      const devKey = LS.get("jcam.edition", null);
+      const want = edCfg && edCfg.current;
+      if (devKey || !want || want === EDKEY) return;
+      if (want === "builtin") { await loadBuiltin(); return; }
+      try { const rec = await db.doc("editions/" + want).get(); if (!rec.exists) return; const ed = await loadEditionRecord({ id: want, where: "shared", ...rec.data() }); if (ed) await useEdition(want, ed, false); } catch (e) { }
+    }, () => { });
+  }
+  if (!ED) return;
+  if (view === "griev") renderGriev(); if (view === "ed") renderEd(); if (view === "lmou") renderLmou();
+}
+start();
+}

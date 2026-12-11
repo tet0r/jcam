@@ -1,0 +1,33 @@
+{
+  "name": "jcam-reader-desktop",
+  "productName": "JCAM Reader",
+  "version": "1.0.0",
+  "description": "JCAM Reader & Grievance Helper — desktop app",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "stage": "node stage.mjs",
+    "start": "node stage.mjs && electron .",
+    "dist:win": "node stage.mjs && electron-builder --win portable nsis",
+    "dist:linux": "node stage.mjs && electron-builder --linux AppImage",
+    "dist:mac": "node stage.mjs && electron-builder --mac dmg zip"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "pdfjs-dist": "4.10.38"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.tet0r.jcamreader",
+    "productName": "JCAM Reader",
+    "files": ["main.cjs", "app/**", "node_modules/**", "package.json"],
+    "win": { "target": ["portable", "nsis"] },
+    "portable": { "artifactName": "JCAM-Reader-${version}-portable.exe" },
+    "nsis": { "artifactName": "JCAM-Reader-${version}-setup.exe", "oneClick": false, "allowToChangeInstallationDirectory": true },
+    "linux": { "target": ["AppImage"], "category": "Office" },
+    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity" }
+  }
+}

@@ -1,0 +1,94 @@
+# JCAM Reader
+
+A steward's reader for the NALC–USPS **Joint Contract Administration Manual (JCAM)**: readable articles, fast search, cross-linked citations, saved passages, local MOUs, and a grievance workbench with deadlines and checklists.
+
+> This project is not affiliated with or endorsed by the NALC or the USPS. Always check citations against the official JCAM.
+
+## Features
+
+- **Read**: every article with contract language set apart from the explanation, margin references (8.5.G, 15.2…) as anchors, and every "Article 15.2"–style reference turned into a link.
+- **Search**: all words, "quoted phrases", or jump straight to a reference (`8.5.G`) or page (`p. 8-4`). Filter by article or by contract vs. explanation. Local MOUs are searched too.
+- **Saved**: bookmark passages and add notes.
+- **Grievances**: 14 templates (ODL bypass, forced overtime, discipline, information requests, steward time, holiday scheduling…). Each one has the JCAM passages to cite, a facts checklist, documents to request, and suggested remedies. Deadlines come from Article 15 (14 days to Informal A, and so on). It writes an information-request letter and a complete write-up you can copy or download. With AI turned on, Claude can draft the issue, facts, contentions and remedy from your notes, citing only JCAM text it searched. You review every change.
+- **Local MOUs**: import an LMOU from a PDF or from photos (JPEG/PNG). Text PDFs are read directly. With AI on, scans and photos are transcribed, and you can correct every page.
+- **New JCAM editions**: in Settings, download the latest JCAM from nalc.org or pick a PDF. It is parsed in your browser, compared with the current edition (articles changed, added and removed), and switched to with one click. Older editions stay available.
+- Light, dark and system themes.
+
+## Run it
+
+### Docker (self-hosted)
+
+```sh
+docker run -d --name jcam -p 8080:8080 -v jcam-data:/data ghcr.io/tet0r/jcam:latest
+```
+
+Or with the included `docker-compose.yml`:
+
+```sh
+docker compose up -d
+```
+
+Then open http://localhost:8080. On first run, go to **Settings → Download and read** to fetch the official JCAM PDF and build the reader.
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `8080` | |
+| `JCAM_DATA` | `/data` | Editions, grievances, saved passages, LMOUs and uploads |
+| `JCAM_PASSWORD` | – | If set, the browser asks for it (any username). Set it whenever the server can be reached beyond your own network, or put it behind your own reverse proxy with authentication. |
+| `ANTHROPIC_API_KEY` | – | Turns on AI drafting and photo transcription. You can also paste a key in Settings. |
+| `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
+
+Everything is stored in the `/data` volume, so back that up.
+
+### Desktop app (Windows, macOS, Linux)
+
+Download from [Releases](https://github.com/tet0r/jcam/releases):
+
+- **Windows portable**: `JCAM-Reader-<version>-portable.exe`. No install needed. Data is kept in a `JCAM Reader Data` folder next to the .exe, so it runs from a USB stick.
+- Windows installer, Linux AppImage, and macOS dmg/zip. The macOS builds are unsigned, so right-click → Open the first time.
+
+The desktop app runs the same server on 127.0.0.1 only, inside its own window.
+
+### From source
+
+```sh
+cd server && npm install && npm start     # http://localhost:8080
+cd desktop && npm install && npm start    # desktop app in dev mode
+cd desktop && npm run dist:win            # build the Windows portable + installer
+```
+
+## AI features (optional)
+
+The reader, search, templates and deadlines all work without AI. To turn on Claude drafting and photo transcription, give the server credentials in any one of these ways:
+
+1. Sign in with `ant auth login` (Anthropic CLI, Claude Console account) on the machine running the server. The server picks it up automatically.
+2. Or set `ANTHROPIC_API_KEY` in the environment or docker-compose.
+3. Or paste an API key in **Settings → AI**. It is stored in the data folder.
+
+Grievance notes and LMOU images are sent to the Anthropic API only when you press a Claude button.
+
+## Updating to a new JCAM
+
+When the NALC publishes a new JCAM, open **Settings**, paste the new PDF's URL (or pick the downloaded file), review the comparison, and choose **Save and use for everyone**. Saved passages and grievance citations keep their references (e.g. `8.5.G`), so they still resolve in the new edition.
+
+To prebuild an edition from the command line:
+
+```sh
+cd server && npm install && cd ..
+node tools/build-edition.mjs path/to/JCAM.pdf web/editions/jcam-2025-12.json
+```
+
+The JCAM's text is not included in this repository. `web/editions/` is gitignored, and each install builds its own copy from the official PDF.
+
+## Project layout
+
+```
+web/        browser app (index.html, app.js, parser.js, templates.js, selfhost.js)
+server/     Node server: static files, JSON store, uploads, JCAM download proxy, Claude proxy
+desktop/    Electron wrapper (portable .exe, installer, AppImage, dmg)
+tools/      build-edition.mjs
+```
+
+## License
+
+MIT. Uses [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0) and the [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) (MIT).

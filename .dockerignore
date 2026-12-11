@@ -1,0 +1,8 @@
+**/node_modules
+desktop
+data
+web/editions
+.git
+.github
+.claude
+*.md

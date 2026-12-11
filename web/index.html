@@ -137,6 +137,9 @@ pre.out{white-space:pre-wrap;font:14px/1.5 ui-monospace,Consolas,monospace;backg
  .top{grid-template-columns:minmax(0,1fr)}.sbox{justify-self:stretch;width:100%}.bm{right:2px}}
 @media(max-width:600px){.doc{font-size:16.5px}.blk.c{font-size:15px;padding:8px 10px}.tools{top:auto;bottom:-36px;right:0}}
 .notice{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:8px 16px;background:var(--box);border-bottom:1px solid var(--boxline);font:14px/1.4 Inter,system-ui,sans-serif}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chips .btn[aria-pressed=true]{background:var(--ink, #1d4e89);color:var(--bg, #fff);border-color:transparent}
+.rgrp{margin:18px 0 6px;font:600 13px/1.3 Inter,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em;color:var(--mute, #667)}
+a.cite{text-decoration:underline dotted}
 .notice .sp{flex:1}.notice code{font-size:12.5px;padding:1px 5px;border-radius:4px;background:var(--bg, transparent);border:1px solid var(--line)}
 </style>
 </head>
@@ -145,7 +148,7 @@ pre.out{white-space:pre-wrap;font:14px/1.5 ui-monospace,Consolas,monospace;backg
   <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>JCAM Reader</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button></div>
   <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
   <nav class="tabs" id="tabs">
-    <a href="#read" data-v="read">Read</a><a href="#search" data-v="search">Search</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#settings" data-v="ed">Settings</a>
+    <a href="#read" data-v="read">Read</a><a href="#search" data-v="search">Search</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
   </nav>
 </header>
 <div class="shell">
@@ -163,6 +166,7 @@ pre.out{white-space:pre-wrap;font:14px/1.5 ui-monospace,Consolas,monospace;backg
     <section class="view" id="v-saved"><div class="wrap" style="max-width:860px"><h2>Saved passages</h2><p class="mute">Tap any paragraph while reading and choose Save. Notes stay with each passage.</p><div id="savedList" class="list"></div></div></section>
     <section class="view" id="v-griev"><div class="wrap" id="gwrap"></div></section>
     <section class="view" id="v-lmou"><div class="wrap" id="lwrap"></div></section>
+<section class="view" id="v-res"><div class="wrap" style="max-width:860px" id="rwrap"></div></section>
     <section class="view" id="v-ed"><div class="wrap" style="max-width:860px" id="edwrap"></div></section>
   </main>
 </div>

@@ -11,9 +11,9 @@ function dataDir() {
   return path.join(app.getPath("userData"), "data");
 }
 
-// Only https links to these sites are opened in the system browser; anything else is ignored.
-const EXTERNAL_OK = /^https:\/\/([a-z0-9-]+\.)*(nalc\.org|github\.com|anthropic\.com|claude\.com|usps\.com)(\/|$)/i;
-const openExternal = u => { if (EXTERNAL_OK.test(u)) shell.openExternal(u); };
+// Web links (steward resources live on many union sites) open in the system browser; other schemes
+// (file:, custom app protocols) are ignored. http links are allowed because some branch sites lack https.
+const openExternal = u => { try { const x = new URL(u); if ((x.protocol === "https:" || x.protocol === "http:") && !x.username && !x.password) shell.openExternal(x.href); } catch { } };
 
 let origin = "";
 async function boot() {

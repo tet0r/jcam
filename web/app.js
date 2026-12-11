@@ -121,7 +121,10 @@ function resolveRef(n, s, rest) { // most specific anchor that exists: a11-6-B, 
 function linkify(h) {
   h = h.replace(/\b(Articles?)\s+(\d{1,2})((?:\.\d{1,2})?)((?:\.[A-Z0-9]{1,3})*)(?![\w-])/g, (m, w, n, s, rest) => resolveRef(n, s && s.slice(1), rest) ? `<a class="xref" href="#${resolveRef(n, s && s.slice(1), rest)}">${m}</a>` : m);
   h = h.replace(/(JCAM\s+pages?\s+)(\d{1,2}-\d{1,3})/g, (m, a, p) => IX.pageMap.has(p) ? `${a}<a class="xref" href="#p${p}">${p}</a>` : m);
-  h = h.replace(/\b([CM]-\d{5})\b/g, `<span class="cite" title="NALC arbitration / Materials Reference citation">$1</span>`);
+  h = h.replace(/\b([CM])-(\d{5})\b/g, (m, l, n) => {
+    const r = RES.cites.get(l + n);
+    return r ? `<a class="cite" href="${esc(r.u)}" target="_blank" rel="noopener noreferrer" title="Open ${m} (via From A to Arbitration)">${m}</a>` : `<span class="cite" title="NALC arbitration / Materials Reference citation">${m}</span>`;
+  });
   return h;
 }
 function markTerms(h, terms) {
@@ -253,6 +256,8 @@ function runSearch() {
       const c = ED.chapters[d.ci], b = c.blocks[d.bi];
       return `<a class="res" href="#b${d.ci}-${d.bi}"><div class="meta"><span class="tag ${d.k === "c" ? "" : "e"}">${d.k === "c" ? "Contract" : "JCAM"}</span><span>${esc(chLabel(c))}${b.r && b.r !== c.num ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
     }).join("") || "";
+  const rr = resSearch(q, 8);
+  if (rr.total) box.innerHTML += `<h3 style="margin-top:24px">Steward resources <span class="mute small" style="font-weight:400">${rr.total} match${rr.total === 1 ? "" : "es"} · links to other sites</span></h3>` + rr.items.map(resItemHtml).join("") + (rr.total > rr.items.length ? `<p><a href="#resources" data-rq="${esc(q)}">See all ${rr.total} in Resources</a></p>` : "");
   hlTerms = terms;
 }
 $("#sform").addEventListener("submit", e => { e.preventDefault(); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
@@ -791,6 +796,69 @@ async function loadBuiltin(onProg) {
   EDKEY = "builtin"; prepare(ed); refreshSavedKeys(); if (view) route();
 }
 
+// ---------- steward resources (link index of fromatoarbitration.com) ----------
+const RES = { data: null, all: [], cites: new Map(), coll: "", q: "", err: "", loading: null };
+const TYPE_LABEL = { pdf: "PDF", doc: "Word", docx: "Word", xls: "Excel", xlsx: "Excel", ppt: "Slides", pptx: "Slides", rtf: "RTF", txt: "Text", jpg: "Image", png: "Image", gdoc: "Google Doc", sheet: "Sheet", link: "Link" };
+function loadResources(refresh) {
+  if (RES.loading && !refresh) return RES.loading;
+  RES.loading = (async () => {
+    try {
+      const r = SH ? await shFetch("api/resources" + (refresh ? "?refresh=1" : "")) : await fetch("editions/resources.json");
+      const j = await r.json();
+      if (j.disabled) { RES.err = "Resources are turned off on this server."; return; }
+      if (!r.ok || !Array.isArray(j.collections)) throw new Error(j.message || "HTTP " + r.status);
+      RES.data = j; RES.err = ""; RES.all = []; RES.cites.clear();
+      for (const c of j.collections) for (const it of c.items || []) {
+        if (!/^https?:\/\//i.test(it.u)) continue;
+        const x = { ...it, c: c.id, ct: c.title };
+        x.lt = [x.t, x.s, x.ss, x.g, x.ct].filter(Boolean).join(" ").toLowerCase();
+        RES.all.push(x);
+        const m = /^([CM])\s*[-=–]\s*(\d{3,5})\b/i.exec(x.t); if (m) RES.cites.set(m[1].toUpperCase() + m[2].padStart(5, "0"), x);
+      }
+      if (view === "read" && RES.cites.size) renderChapter(curCh);
+    } catch (e) { RES.err = SH ? "Couldn't reach fromatoarbitration.com right now." : "The resource index isn't available in this version."; }
+  })();
+  return RES.loading;
+}
+function resSearch(q, limit = 600, coll = "") {
+  const { phrases, toks } = parseQ(q || "");
+  const terms = [...phrases, ...toks];
+  const hits = RES.all.filter(x => (!coll || x.c === coll) && terms.every(t => x.lt.includes(t)));
+  if (terms.length) hits.sort((a, b) => terms.filter(t => b.t.toLowerCase().includes(t)).length - terms.filter(t => a.t.toLowerCase().includes(t)).length);
+  return { total: hits.length, items: hits.slice(0, limit) };
+}
+function resItemHtml(x) {
+  const where = [x.ct, x.s, x.ss, x.g].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
+  return `<a class="res" href="${esc(x.u)}" target="_blank" rel="noopener noreferrer"><div class="meta"><span class="tag e">${esc(TYPE_LABEL[x.ty] || "Link")}</span><span>${esc(where)}</span><span>${esc(x.h)}</span></div><div class="snip"><b>${esc(x.t)}</b></div></a>`;
+}
+async function renderRes() {
+  const w = $("#rwrap");
+  if (!RES.data && !RES.err) { w.innerHTML = `<h2>Steward resources</h2><p class="mute">Loading the index…</p>`; await loadResources(); }
+  const d = RES.data;
+  const counts = d ? Object.fromEntries(d.collections.map(c => [c.id, (c.items || []).length])) : {};
+  w.innerHTML = `<h2>Steward resources</h2>
+    <p class="small mute" style="max-width:66ch">Handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by <a href="https://fromatoarbitration.com/" target="_blank" rel="noopener noreferrer">From A to Arbitration</a>. This is a list of links: files open on the site that hosts them, which owns them. Check anything you cite against the official source.${d ? ` Index updated ${esc(new Date(d.fetched).toLocaleDateString())}.` : ""}${SH ? ` <button class="btn sm" data-r="refresh">Refresh</button>` : ""}</p>
+    ${RES.err ? `<div class="empty">${esc(RES.err)}</div>` : ""}
+    ${d ? `<div class="chips" role="group" aria-label="Collection"><button class="btn sm" data-rc="" aria-pressed="${!RES.coll}">All ${RES.all.length}</button>${d.collections.map(c => `<button class="btn sm" data-rc="${esc(c.id)}" aria-pressed="${RES.coll === c.id}">${esc(c.title)} ${counts[c.id]}${c.stale ? " (cached)" : ""}</button>`).join("")}</div>
+    <input type="search" id="rq" value="${esc(RES.q)}" placeholder="Filter: steward time, Article 17, M-01664, Tucson…" aria-label="Filter resources" style="width:100%">
+    <div id="rres"></div>` : ""}`;
+  renderResList();
+}
+function renderResList() {
+  const box = $("#rres"); if (!box) return;
+  const { total, items } = resSearch(RES.q, 600, RES.coll);
+  if (!RES.q && !RES.coll) { box.innerHTML = `<p class="mute small">Pick a collection or type to filter.</p>` + RES.data.collections.map(c => `<a class="res" href="#resources" data-rc="${esc(c.id)}"><div class="meta"><span class="tag e">${(c.items || []).length}</span><span>${esc([...new Set((c.items || []).map(i => i.s).filter(Boolean))].slice(0, 6).join(" · "))}</span></div><div class="snip"><b>${esc(c.title)}</b></div></a>`).join(""); return; }
+  let last = "", out = [`<p class="mute small">${total} item${total === 1 ? "" : "s"}${total > items.length ? `, showing the first ${items.length}` : ""}</p>`];
+  for (const x of items) { const g = [RES.coll ? "" : x.ct, x.s].filter(Boolean).join(" · "); if (g !== last) { out.push(`<div class="rgrp">${esc(g || "General")}</div>`); last = g; } out.push(resItemHtml(x)); }
+  box.innerHTML = out.join("");
+}
+$("#v-res").addEventListener("input", e => { if (e.target.id === "rq") { RES.q = e.target.value; renderResList(); } });
+$("#v-res").addEventListener("click", async e => {
+  const c = e.target.closest("[data-rc]"); if (c) { e.preventDefault(); RES.coll = c.dataset.rc; renderRes(); return; }
+  const r = e.target.closest("[data-r=refresh]"); if (r) { r.disabled = true; await loadResources(true); renderRes(); toast(RES.err || "Index refreshed"); }
+});
+$("#sres").addEventListener("click", e => { const a = e.target.closest("[data-rq]"); if (a) { RES.q = a.dataset.rq; RES.coll = ""; } });
+
 // ---------- backup ----------
 function backupHtml() {
   if (SH) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. Your API key is never included. Keep backups somewhere safe: they contain grievance details.</p>
@@ -925,6 +993,7 @@ function route() {
   if (h === "lmou") { setView("lmou"); renderLmou(); return; }
   if (h.startsWith("lmou-")) { setView("lmou"); lCur = h.slice(5); lDraft = null; renderLmou(); return; }
   if (h === "settings" || h === "editions") { setView("ed"); renderEd(); return; }
+  if (h === "resources") { setView("res"); renderRes(); return; }
   if (!ED.chapters.length) { if (location.hash !== "#settings") location.hash = "settings"; else { setView("ed"); renderEd(); } return; }
   setView("read");
   const fromSearch = hlTerms;
@@ -968,6 +1037,7 @@ async function start() {
   route();
   if (!SH) connect();
   else if (SH.health.updateCheck) setTimeout(showUpdateNotice, 2500);
+  loadResources().then(() => { if (view === "search") runSearch(); });
 }
 async function connect(local) {
   const [db, user, assets, sample, downloads] = await Promise.all([cap("db"), cap("user"), cap("assets"), cap("sample"), cap("downloads")]);

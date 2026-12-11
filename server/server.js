@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import Anthropic from "@anthropic-ai/sdk";
+import { COLLECTIONS, SOURCE, parseCollection } from "./resources.js";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -53,6 +54,7 @@ export async function startServer({
   model = process.env.JCAM_MODEL || "claude-opus-5-5",
   allowedHosts = (process.env.JCAM_ALLOWED_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
   updateCheck = !/^(off|false|0|no)$/i.test(process.env.JCAM_UPDATE_CHECK || ""),
+  resources = !/^(off|false|0|no)$/i.test(process.env.JCAM_RESOURCES || ""),
   token = "",          // desktop app: per-launch secret, required as a cookie on every request
   flavor = process.env.JCAM_FLAVOR || "docker", // docker | desktop | source: how updates are installed
   log = console.log,
@@ -147,6 +149,28 @@ export async function startServer({
     return upd;
   };
 
+  // ---- steward resources: a daily link index of fromatoarbitration.com (titles and links only) ----
+  const resFile = path.join(dataDir, "resources.json");
+  let resIndex = null, resBusy = null;
+  try { resIndex = JSON.parse(await fsp.readFile(resFile, "utf8")); } catch { }
+  const fetchPage = async url => {
+    const r = await fetch(url, { headers: { "user-agent": "jcam-reader" }, redirect: "follow", signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!/(^|\.)fromatoarbitration\.com$/i.test(new URL(r.url).hostname)) throw new Error("unexpected redirect");
+    const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 8 * MB) throw new Error("page too large");
+    return buf.toString("utf8");
+  };
+  const refreshResources = () => resBusy || (resBusy = (async () => {
+    const out = { source: SOURCE, fetched: Date.now(), collections: [] };
+    for (const c of COLLECTIONS) {
+      const prev = resIndex && resIndex.collections && resIndex.collections.find(x => x.id === c.id);
+      try { out.collections.push({ ...c, items: parseCollection(await fetchPage(c.url), c.url, c.title) }); }
+      catch (e) { log("resources:", c.id, e.message); out.collections.push({ ...c, items: prev ? prev.items : [], stale: true }); }
+    }
+    if (out.collections.some(c => c.items.length)) { resIndex = out; await fsp.writeFile(resFile, JSON.stringify(out), { mode: 0o600 }); }
+    return resIndex;
+  })().finally(() => { resBusy = null; }));
+
   // ---- request helpers ----
   const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2" };
   const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
@@ -201,7 +225,7 @@ export async function startServer({
         if (p !== "/api/events" && req.headers["x-jcam"] !== "1") return send(res, 403, { code: "forbidden", message: "Missing X-JCAM header." });
       }
 
-      if (p === "/api/health") return send(res, 200, { selfhost: true, ai: !!anthropic, model, keySaved: !!settings.apiKey, version: VERSION, flavor, updateCheck });
+      if (p === "/api/health") return send(res, 200, { selfhost: true, ai: !!anthropic, model, keySaved: !!settings.apiKey, version: VERSION, flavor, updateCheck, resources });
 
       if (p === "/api/settings" && req.method === "POST") {
         const body = await readJson(req);
@@ -307,6 +331,15 @@ export async function startServer({
         await snapshot("prerestore");
         await replaceDocs(next);
         return send(res, 200, { ok: true });
+      }
+
+      // steward resources index
+      if (p === "/api/resources" && req.method === "GET") {
+        if (!resources) return send(res, 200, { disabled: true });
+        const old = !resIndex || Date.now() - resIndex.fetched > 24 * 3600 * 1000;
+        if (url.searchParams.get("refresh") === "1" || !resIndex) { try { await refreshResources(); } catch (e) { log("resources:", e.message); } }
+        else if (old) refreshResources().catch(() => { }); // serve the cached copy, refresh in the background
+        return send(res, resIndex ? 200 : 502, resIndex || { code: "unavailable", message: "Couldn't reach fromatoarbitration.com." });
       }
 
       // updates

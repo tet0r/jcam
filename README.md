@@ -13,6 +13,7 @@ A steward's reader for the NALC–USPS **Joint Contract Administration Manual (J
 - **Local MOUs**: import an LMOU from a PDF or from photos (JPEG/PNG). Text PDFs are read directly. With AI on, scans and photos are transcribed, and you can correct every page.
 - **New JCAM editions**: in Settings, download the latest JCAM from nalc.org or pick a PDF. It is parsed in your browser, compared with the current edition (articles changed, added and removed), and switched to with one click. Older editions stay available.
 - **Backups**: download everything (grievances, saved passages, LMOUs with their original files, editions) as one file and restore it on any install. Automatic daily snapshots of your text, with one-click restore. The claude.ai version exports your own grievances and saved passages.
+- **Steward resources**: a searchable index of the handbooks, file-building material, grievance starters, citations and LMOU database collected by [From A to Arbitration](https://fromatoarbitration.com/). It is refreshed daily, and files open on the sites that host them. Matching resources also appear in Search, and C-/M- numbers in the JCAM link straight to the award or settlement when it's listed there.
 - **Update notices**: a banner when a new JCAM Reader release is out, or when a newer year's JCAM appears at the union's usual address.
 - Light, dark and system themes.
 
@@ -44,6 +45,7 @@ To use it from phones and other computers, set `JCAM_PASSWORD` and publish the p
 | `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. |
 | `ANTHROPIC_API_KEY` | – | Turns on AI drafting and photo transcription. You can also paste a key in Settings. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
+| `JCAM_RESOURCES` | on | `off` hides the steward resources index (and stops its daily fetch) |
 | `JCAM_UPDATE_CHECK` | on | `off` stops the checks with GitHub and nalc.org for new versions |
 
 Everything is stored in the `/data` volume. Use **Settings → Backup → Download a full backup** regularly and keep the file somewhere safe, because it contains grievance details. To update, run `docker compose pull && docker compose up -d`.

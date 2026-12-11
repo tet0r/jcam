@@ -9,7 +9,7 @@ const root = path.join(here, "..");
 const out = path.join(here, "app");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "server"), { recursive: true });
-fs.copyFileSync(path.join(root, "server", "server.js"), path.join(out, "server", "server.js"));
+for (const f of ["server.js", "resources.js"]) fs.copyFileSync(path.join(root, "server", f), path.join(out, "server", f));
 const { version } = JSON.parse(fs.readFileSync(path.join(here, "package.json"), "utf8"));
 fs.writeFileSync(path.join(out, "server", "package.json"), JSON.stringify({ type: "module", version }));
 const skip = [path.join("web", "editions"), path.join("web", "lib")];

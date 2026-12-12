@@ -451,6 +451,8 @@ export async function startServer({
             betas: ["server-side-fallback-2026-07-01"],
             fallbacks: "default",
             output_config: { effort: body.effort === "low" ? "low" : "medium" },
+            // Automatic prompt caching: each search round re-sends the whole conversation, which then bills at the cache-read rate.
+            cache_control: { type: "ephemeral" },
             ...(body.system ? { system: String(body.system).slice(0, 50000) } : {}),
             ...(tools.length ? { tools: tools.map(t => ({ name: t.name.slice(0, 64), description: String(t.description || "").slice(0, 4000), input_schema: t.input_schema })) } : {}),
             messages,

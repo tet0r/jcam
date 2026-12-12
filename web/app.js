@@ -2,6 +2,7 @@ import { TEMPLATES, TIME_LIMITS } from "./templates.js";
 import { parseJcam, editionTitleFromDoc } from "./parser.js";
 import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
 import { parseManual, secId } from "./manual-parser.js";
+import { buildDocx } from "./docx-writer.js";
 
 {
 // ---------- theme: light / dark / system ----------
@@ -539,13 +540,27 @@ function assemble(g) {
   L.push("", "ISSUE", g.issue || "", "", "FACTS", g.facts || "", "", "UNION CONTENTIONS", g.contentions || "");
   if (g.cites.length) {
     L.push("", "CONTRACT PROVISIONS AND JCAM / MANUAL / LMOU REFERENCES");
-    g.cites.forEach(c => L.push(`- ${c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Article " + c.ref + " — " : ""}${c.edition}, p. ${c.pg}`}: “${c.text}”`));
+    g.cites.forEach(c => L.push(`- ${citeLabel(c)}: “${c.text}”`));
   }
   L.push("", "REMEDY REQUESTED", g.remedy || "");
   const docs = g.docs.filter(d => d.done);
   if (docs.length) { L.push("", "DOCUMENTS / EXHIBITS"); docs.forEach((d, i) => L.push(`${i + 1}. ${d.t}`)); }
   return L.join("\n");
 }
+const citeLabel = c => c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Article " + c.ref + " — " : ""}${c.edition}, p. ${c.pg}`;
+const fileBase = t => (t || "grievance").replace(/[^\w -]+/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || "grievance";
+function grievanceDocx(g) { // the same write-up as assemble(), as a Word file
+  const B = [{ type: "title", text: `Grievance: ${g.title}` }];
+  [["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Local grievance #", g.gnum], ["Date(s) of violation", g.dIncident], ["Date learned", g.dLearned], ["Informal Step A discussion", g.dInfA]]
+    .filter(x => x[1]).forEach(([label, text]) => B.push({ type: "meta", label, text }));
+  B.push({ type: "heading", text: "Issue" }, { type: "text", text: g.issue }, { type: "heading", text: "Facts" }, { type: "text", text: g.facts }, { type: "heading", text: "Union contentions" }, { type: "text", text: g.contentions });
+  if (g.cites.length) { B.push({ type: "heading", text: "Contract provisions and JCAM / manual / LMOU references" }); g.cites.forEach(c => B.push({ type: "cite", text: citeLabel(c) }, { type: "quote", text: `“${c.text}”` })); }
+  B.push({ type: "heading", text: "Remedy requested" }, { type: "text", text: (g.remedy || "").replace(/\n(?!\n)/g, "\n\n") });
+  const docs = g.docs.filter(d => d.done);
+  if (docs.length) { B.push({ type: "heading", text: "Documents / exhibits" }); docs.forEach((d, i) => B.push({ type: "text", text: `${i + 1}. ${d.t}` })); }
+  return buildDocx(B, { title: g.title });
+}
+async function saveDocx(name, blob) { try { await S.downloads.save({ filename: fileBase(name) + ".docx", data: blob }); } catch (err) { toast("Download not saved"); } }
 function infoRequest(g) {
   const t = tplOf(g);
   const docs = g.docs.length ? g.docs.map(d => d.t) : t.docs;
@@ -608,7 +623,7 @@ function renderGriev(fromRemote) {
     ${gArea("Remedy requested", "remedy", g, "One per line", 5)}
     ${gArea("Private notes (not in the write-up)", "notes", g, "", 3)}
     <h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
-    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button></div>
+    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button></div>
   </div>
   <aside class="side">
     <div class="card"><h3 style="margin-top:0">Time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div><p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
@@ -634,8 +649,12 @@ $("#gwrap").addEventListener("click", async e => {
   if (a === "back") { gCur = null; LS.set("jcam.gCur", null); renderGriev(); }
   if (a === "del") modal(`<h3>Delete “${esc(g.title)}”?</h3><p>This removes the draft from your account. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = () => { GRV.del(g.id); gCur = null; closeModal(); renderGriev(); });
   if (a === "copy") copy(assemble(g));
-  if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: (g.title || "grievance").replace(/[^\w -]+/g, "").slice(0, 60) + ".txt", data: assemble(g) }); } catch (err) { toast("Download not saved"); } }
-  if (a === "info") { const txt = infoRequest(g); modal(`<h3>Information request</h3><p class="mute small">Edit as needed, then copy. Keep a dated copy for your file.</p><textarea style="min-height:320px" id="irtxt">${esc(txt)}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-cp>Copy</button><button class="btn" data-close>Close</button></div>`, c => c.querySelector("[data-cp]").onclick = () => copy(c.querySelector("#irtxt").value)); }
+  if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: fileBase(g.title) + ".txt", data: assemble(g) }); } catch (err) { toast("Download not saved"); } }
+  if (a === "docx" && S.downloads) saveDocx(g.title, grievanceDocx(g));
+  if (a === "info") { const txt = infoRequest(g); modal(`<h3>Information request</h3><p class="mute small">Edit as needed, then copy. Keep a dated copy for your file.</p><textarea style="min-height:320px" id="irtxt">${esc(txt)}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-cp>Copy</button>${S.downloads ? `<button class="btn" data-dx>Download .docx</button>` : ""}<button class="btn" data-close>Close</button></div>`, c => {
+    c.querySelector("[data-cp]").onclick = () => copy(c.querySelector("#irtxt").value);
+    const dx = c.querySelector("[data-dx]"); if (dx) dx.onclick = () => saveDocx("Information request - " + g.title, buildDocx([{ type: "text", text: c.querySelector("#irtxt").value }], { title: "Information request — " + g.title }));
+  }); }
   if (a === "adddoc") { const v = $("#newdoc").value.trim(); if (v) { g.docs.push({ t: v, done: true }); GRV.put(g); renderGriev(); } }
   if (a === "ai") aiDraft(g);
 });

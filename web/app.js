@@ -444,11 +444,70 @@ function newGrievance(tplId) {
   const g = { id: uid(), tpl: t.id, title: t.name, status: "Draft", created: Date.now(), grievant: "", craft: "", station: "", steward: "", supervisor: "", gnum: "", dIncident: "", dLearned: "", dInfA: "", dForA: "", issue: t.issue, facts: "", contentions: "", remedy: t.remedy.map((r, i) => `${i + 1}. ${r}`).join("\n"), docs: t.docs.map(d => ({ t: d, done: false })), cites: [], notes: "" };
   GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); return g;
 }
+// ---- matching grievance starters to a passage ----
+const ST_STOP = new Set("the and for are was were may not any all this that these those from shall will which who whom their there other such its into than more each has have had been being under upon also only must can could would should when where what with within without between after before during per our your his her they them she him use used see section article page paragraph provisions provision employee employees employer service postal usps nalc union management".split(" "));
+const stWords = t => [...new Set((t.toLowerCase().match(/[a-z][a-z'-]{2,}|(?<![\d.])\d{2,3}(?![\d]|\.\d)/g) || []).map(w => w.replace(/'s$|s$/, "")).filter(w => (w.length > 2 || /^\d+$/.test(w)) && !ST_STOP.has(w)))];
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const hasRef = (lt, ref) => { // "article 8" also matches "Article 5/8/19" and "Article 8.5"
+  const a = /^article (\d+)$/.exec(ref);
+  return new RegExp(a ? `(^|[^\\w.])article\\s+(?:[\\w.]+/)*${a[1]}(?![\\w])` : `(^|[^\\w.])${reEsc(ref.toLowerCase())}(?![\\w])`).test(lt);
+};
+function passageHeading(p) { // the nearest heading above the passage, e.g. "Maximum Hours Allowed"
+  const ed = p.src === "m" ? MAN[p.mk] && MAN[p.mk].ed : p.src === "j" ? ED : null;
+  if (!ed || p.bi == null) return "";
+  const c = ed.chapters.find(x => x.id === p.chId); if (!c) return "";
+  const own = c.blocks[p.bi] && (c.blocks[p.bi].h || "").match(/^<b>([^<]{3,120})<\/b>/);
+  if (own) return own[1];
+  for (let i = p.bi - 1; i >= 0 && i >= p.bi - 40; i--) { const b = c.blocks[i]; if (b && (b.k === "h" || b.k === "sec")) return strip(b.h || ""); }
+  return "";
+}
+function matchCtx(p) {
+  const head = passageHeading(p).replace(/^[\d.\s]+/, "").trim();
+  // reference numbers a starter might cite: "432.32", its parent "432.3"; "8.5.G", "8.5", "Article 8"
+  const refs = [];
+  if (p.ref) {
+    const r = String(p.ref).replace(/^Article\s+/i, "");
+    refs.push({ r, w: 10, label: (p.src === "m" ? (p.short || "") + " " : "Article ") + r });
+    if (p.src === "m") { for (let s = r.slice(0, -1); s.length >= 4 && /\d$/.test(s); s = s.slice(0, -1)) if (!s.endsWith(".")) { refs.push({ r: s, w: 4, label: (p.short || "") + " " + s }); break; } }
+    else { const parts = r.split("."); if (parts.length > 2) refs.push({ r: parts.slice(0, 2).join("."), w: 5, label: "Article " + parts.slice(0, 2).join(".") }); }
+    if (p.src === "j") { const a = r.split(".")[0]; if (/^\d+$/.test(a)) refs.push({ r: "article " + a, w: 2, label: "Article " + a }); }
+  }
+  return { head, headW: stWords(head), textW: stWords(p.text || ""), refs };
+}
+// items: [{ x, title, body }]; title words count most, then reference numbers, then shared wording
+function rankStarters(ctx, items, max, min) {
+  if (!items.length) return [];
+  const { head, headW, textW, refs } = ctx;
+  const prep = items.map(it => ({ ...it, lt: (it.title + "\n" + it.body).toLowerCase(), tW: new Set(stWords(it.title)), all: new Set(stWords(it.title + " " + it.body)) }));
+  const df = new Map(); // words found in only a few starters say more than common ones
+  for (const it of prep) for (const w of it.all) df.set(w, (df.get(w) || 0) + 1);
+  const idf = w => Math.log((prep.length + 1) / ((df.get(w) || 0) + 0.5));
+  const pw = [...new Set([...headW, ...textW])], textIdf = textW.reduce((n, w) => n + idf(w), 0);
+  return prep.map(it => {
+    let score = 0; const why = [];
+    const ref = refs.find(x => hasRef(it.lt, x.r)); if (ref) { score += ref.w; why.push("cites " + ref.label.trim()); }
+    if (head.length > 4 && it.lt.includes(head.toLowerCase())) { score += 6; why.push(`mentions “${head}”`); }
+    const inTitle = pw.filter(w => it.tW.has(w));
+    if (inTitle.length) { score += inTitle.reduce((n, w) => n + 1.5 + idf(w), 0); why.push("title: " + inTitle.slice(0, 3).join(", ")); }
+    if (textIdf) score += 6 * textW.filter(w => it.all.has(w)).reduce((n, w) => n + idf(w), 0) / textIdf;
+    score += headW.filter(w => it.all.has(w) && !it.tW.has(w)).length * 1.5;
+    return { x: it.x, score, why };
+  }).filter(r => r.score >= min).sort((a, b) => b.score - a.score).slice(0, max);
+}
+const starterMatches = (ctx, max = 4) => rankStarters(ctx, starters.map(s => ({ x: s, title: s.title, body: s.text || "" })), max, 4.5);
+const resStarterMatches = (ctx, max = 5) => rankStarters(ctx, RES.all.filter(r => r.c === "starters").map(r => ({ x: r, title: r.t, body: [r.s, r.ss, r.g].filter(Boolean).join(" ") })), max, 6);
 function pickGrievance(p) {
-  const list = GRV.all().sort((a, b) => b.updated - a.updated);
-  modal(`<h3>Add this passage to a grievance</h3><p class="mute small">${esc(citeOf(p))}</p><div class="list">${list.map(g => `<button class="gitem" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="mute small">${esc(g.grievant || "")}</span></button>`).join("")}</div>
+  const list = GRV.all().sort((a, b) => b.updated - a.updated), ctx = matchCtx(p);
+  const sm = SH ? starterMatches(ctx) : [];
+  const smHtml = !SH ? "" : `<h4 style="margin:12px 0 6px">Matching grievance starters <span class="mute small" style="font-weight:400">from the Grievances tab</span></h4>` + (sm.length ? `<div class="list">${sm.map(r => `<button class="gitem" data-sm="${esc(r.x.id)}"><b>${esc(r.x.title)}</b><span class="mute small">${esc(r.why.join(" · ") || "related wording")}</span></button>`).join("")}</div><p class="mute small" style="margin:4px 0 0">Starts a new grievance from the starter, with this passage cited.</p>`
+    : `<p class="mute small" style="margin:0">${starters.length ? "None of your uploaded starters match this passage." : "No starters uploaded yet."}</p>`);
+  const resHtml = () => { const rm = resStarterMatches(ctx); return `<h4 style="margin:12px 0 6px">Grievance starters in Resources <span class="mute small" style="font-weight:400">links to From A to Arbitration</span></h4>` + (rm.length ? rm.map(r => `<a class="res" href="${esc(r.x.u)}" target="_blank" rel="noopener noreferrer"><div class="meta"><span class="tag e">${esc(TYPE_LABEL[r.x.ty] || "Link")}</span><span>${esc([r.x.s, r.x.ss, r.x.g].filter(Boolean).join(" · "))}</span><span>${esc(r.why.join(" · "))}</span></div><div class="snip"><b>${esc(r.x.t)}</b></div></a>`).join("") : `<p class="mute small" style="margin:0">${RES.err ? esc(RES.err) : "None match this passage."}</p>`); };
+  modal(`<h3>Add this passage to a grievance</h3><p class="mute small">${esc(citeOf(p))}</p>${smHtml}<div id="resm">${RES.data || RES.err ? resHtml() : `<p class="mute small">Checking Resources…</p>`}</div>${list.length ? `<h4 style="margin:12px 0 6px">Your grievances</h4>` : ""}<div class="list">${list.map(g => `<button class="gitem" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="mute small">${esc(g.grievant || "")}</span></button>`).join("")}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri" data-new>New grievance with this passage</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    if (!RES.data && !RES.err) loadResources().then(() => { const box = c.querySelector("#resm"); if (box) box.innerHTML = resHtml(); });
     c.addEventListener("click", e => {
+      const m = e.target.closest("[data-sm]");
+      if (m) { const s = starters.find(x => x.id === m.dataset.sm); if (!s) return; const g = grievanceFromStarter(s); addCite(g, p); gCur = g.id; LS.set("jcam.gCur", gCur); closeModal(); toast(`Started “${g.title}” with this passage — open Grievances to finish it`); return; }
       const b = e.target.closest("[data-g],[data-new]"); if (!b) return;
       const g = b.dataset.new != null ? newGrievance("blank") : GRV.items.get(b.dataset.g);
       addCite(g, p); closeModal(); toast("Added to “" + g.title + "”");
@@ -676,7 +735,7 @@ function starterSections(text) { // split a starter into grievance fields where 
   for (const para of text.split(/\n\n/)) {
     const m = para.match(/^([A-Za-z' ]{3,40}?)\s*[:.\-–—]?\s*(?:\n|$|:\s*(.*))/s);
     const head = m && map.find(([re]) => re.test(m[1].trim()));
-    if (head) { curF = head[1]; hits++; const rest = para.slice(m[0].length - (m[3] || "").length).trim(); out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + (m[3] != null ? rest : para.replace(/^[^\n]*\n?/, "")).trim(); continue; }
+    if (head) { curF = head[1]; hits++; out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + (m[2] != null ? m[2] : para.replace(/^[^\n]*\n?/, "")).trim(); continue; }
     if (curF) out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + para;
   }
   for (const k in out) out[k] = out[k].trim();

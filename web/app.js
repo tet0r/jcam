@@ -499,22 +499,29 @@ const starterMatches = (ctx, max = 4) => rankStarters(ctx, starters.map(s => ({ 
 const resStarterMatches = (ctx, max = 5) => rankStarters(ctx, RES.all.filter(r => r.c === "starters").map(r => ({ x: r, title: r.t, body: [r.s, r.ss, r.g].filter(Boolean).join(" ") })), max, 6);
 function pickGrievance(p) {
   const list = GRV.all().sort((a, b) => b.updated - a.updated), ctx = matchCtx(p);
+  const open = list.filter(g => !isDone(g)), done = list.filter(isDone).sort((a, b) => (b.completed || b.updated) - (a.completed || a.updated));
+  const pgItem = g => `<button class="gitem" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="mute small">${esc([g.grievant, isDone(g) ? g.status : ""].filter(Boolean).join(" · "))}</span></button>`;
   const sm = SH ? starterMatches(ctx) : [];
   const smHtml = !SH ? "" : `<h4 style="margin:12px 0 6px">Matching grievance starters <span class="mute small" style="font-weight:400">from the Grievances tab</span></h4>` + (sm.length ? `<div class="list">${sm.map(r => `<button class="gitem match" data-sm="${esc(r.x.id)}"><b>${esc(r.x.title)}</b><span class="mute small">${esc(r.why.join(" · ") || "related wording")}</span></button>`).join("")}</div><p class="mute small" style="margin:4px 0 0">Starts a new grievance from the starter, with this passage cited.</p>`
     : `<p class="mute small" style="margin:0">${starters.length ? "None of your uploaded starters match this passage." : "No starters uploaded yet."}</p>`);
   const resHtml = () => { const rm = resStarterMatches(ctx); return `<h4 style="margin:12px 0 6px">Grievance starters in Resources <span class="mute small" style="font-weight:400">links to From A to Arbitration</span></h4>` + (rm.length ? rm.map(r => `<a class="res" href="${esc(r.x.u)}" target="_blank" rel="noopener noreferrer"><div class="meta"><span class="tag e">${esc(TYPE_LABEL[r.x.ty] || "Link")}</span><span>${esc([r.x.s, r.x.ss, r.x.g].filter(Boolean).join(" · "))}</span><span>${esc(r.why.join(" · "))}</span></div><div class="snip"><b>${esc(r.x.t)}</b></div></a>`).join("") : `<p class="mute small" style="margin:0">${RES.err ? esc(RES.err) : "None match this passage."}</p>`); };
-  modal(`<h3>Add this passage to a grievance</h3><p class="mute small">${esc(citeOf(p))}</p>${smHtml}<div id="resm">${RES.data || RES.err ? resHtml() : `<p class="mute small">Checking Resources…</p>`}</div>${list.length ? `<h4 style="margin:12px 0 6px">Your grievances</h4>` : ""}<div class="list">${list.map(g => `<button class="gitem" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="mute small">${esc(g.grievant || "")}</span></button>`).join("")}</div>
+  modal(`<h3>Add this passage to a grievance</h3><p class="mute small">${esc(citeOf(p))}</p>${smHtml}<div id="resm">${RES.data || RES.err ? resHtml() : `<p class="mute small">Checking Resources…</p>`}</div>${open.length ? `<h4 style="margin:12px 0 6px">Your grievances</h4>` : ""}<div class="list">${open.map(pgItem).join("")}</div>${done.length ? `<details style="margin-top:8px"><summary class="small">Completed grievances (${done.length})</summary><div class="list" style="margin-top:6px">${done.map(pgItem).join("")}</div></details>` : ""}
     <div class="row" style="margin-top:12px"><button class="btn pri" data-new>New grievance with this passage</button><button class="btn" data-close>Cancel</button></div>`, c => {
     if (!RES.data && !RES.err) loadResources().then(() => { const box = c.querySelector("#resm"); if (box) box.innerHTML = resHtml(); });
     c.addEventListener("click", e => {
       const m = e.target.closest("[data-sm]");
-      if (m) { const s = starters.find(x => x.id === m.dataset.sm); if (!s) return; const g = grievanceFromStarter(s); addCite(g, p); gCur = g.id; LS.set("jcam.gCur", gCur); closeModal(); toast(`Started “${g.title}” with this passage — open Grievances to finish it`); return; }
+      if (m) { const s = starters.find(x => x.id === m.dataset.sm); if (!s) return; const g = grievanceFromStarter(s); addCite(g, p); closeModal(); openGrievance(g.id); toast(`Started “${g.title}” with this passage`); return; }
       const b = e.target.closest("[data-g],[data-new]"); if (!b) return;
       const g = b.dataset.new != null ? newGrievance("blank") : GRV.items.get(b.dataset.g);
-      addCite(g, p); closeModal(); toast("Added to “" + g.title + "”");
+      addCite(g, p); closeModal(); openGrievance(g.id); toast("Added to “" + g.title + "”");
     });
   });
 }
+function openGrievance(id) { gCur = id; LS.set("jcam.gCur", gCur); if (location.hash !== "#grievances") location.hash = "grievances"; else renderGriev(); window.scrollTo(0, 0); }
+// Settled, Withdrawn and Closed grievances are complete: they move to their own list on the Grievances tab.
+const DONE_ST = ["Settled", "Withdrawn", "Closed"];
+const isDone = g => DONE_ST.includes(g.status);
+function setStatus(g, st) { const was = isDone(g); g.status = st; if (isDone(g) && !was) g.completed = Date.now(); if (!isDone(g)) delete g.completed; GRV.put(g); }
 function addCite(g, p) {
   if (g.cites.some(c => c.text === p.text)) return;
   g.cites.push({ src: p.src, edition: p.edition, chId: p.chId || "", lid: p.lid || "", bi: p.bi ?? null, ch: p.ch || "", pg: p.pg, ref: p.ref || "", kind: p.kind || "", text: p.text, ...(p.src === "m" ? { mk: p.mk, short: p.short, edDate: p.edDate || "" } : {}) });
@@ -600,18 +607,20 @@ function renderGriev(fromRemote) {
   const w = $("#gwrap");
   const list = GRV.all().sort((a, b) => b.updated - a.updated);
   if (fromRemote && w.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) { // keep the field being typed in
-    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list); return;
+    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list.filter(g => !isDone(g))); const dn = $("#gdone"); if (dn) dn.innerHTML = gDoneHtml(list); return;
   }
   if (gCur && !GRV.items.has(gCur)) gCur = null;
   const g = gCur ? GRV.items.get(gCur) : null;
   if (!g) {
     w.innerHTML = `<h2>Grievances</h2><p class="mute">Start from a template for a common violation, or a blank form. Drafts are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
       <div class="grid2"><div><h3>New grievance</h3><div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div></div>
-      <div><h3>Your drafts</h3><div class="list" id="glist">${gListHtml(list)}</div></div></div>${startersHtml()}`;
+      <div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div></div></div>
+      <div id="gdone">${gDoneHtml(list)}</div>${startersHtml()}`;
     return;
   }
   const t = tplOf(g), dls = deadlines(g), pass = passagesFor(g);
-  w.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn sm" data-a="back">← All grievances</button><div class="row"><select data-f="status" aria-label="Status">${["Draft", "Informal A", "Formal A", "Step B", "Settled", "Withdrawn", "Closed"].map(s => `<option${g.status === s ? " selected" : ""}>${s}</option>`).join("")}</select><button class="btn sm" data-a="del">Delete</button></div></div>
+  w.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn sm" data-a="back">← All grievances</button><div class="row"><select data-f="status" aria-label="Status">${["Draft", "Informal A", "Formal A", "Step B", "Settled", "Withdrawn", "Closed"].map(s => `<option${g.status === s ? " selected" : ""}>${s}</option>`).join("")}</select>${isDone(g) ? `<button class="btn sm" data-a="reopen">Reopen</button>` : `<button class="btn sm" data-a="done">Mark completed</button>`}<button class="btn sm" data-a="del">Delete</button></div></div>
+  ${isDone(g) ? `<p class="mute small" style="margin:0 0 10px">Completed${g.completed ? " " + new Date(g.completed).toLocaleDateString() : ""} (${esc(g.status)}). It's kept under Completed grievances on the Grievances tab.</p>` : ""}
   <input type="text" data-f="title" value="${esc(g.title)}" aria-label="Grievance title" style="width:100%;font:600 24px/1.2 'Source Serif 4',Georgia,serif;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:6px 0;margin-bottom:12px">
   <div class="grid2"><div>
     <div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}${gField("Local grievance #", "gnum", g)}${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}${gField("Informal A discussion", "dInfA", g, "date")}${gField("Formal A decision", "dForA", g, "date")}</div>
@@ -635,18 +644,37 @@ function renderGriev(fromRemote) {
   </aside></div>`;
   w._pass = pass;
 }
-function gListHtml(list) { return list.length ? list.map(g => `<button class="gitem${g.id === gCur ? " on" : ""}" data-g="${esc(g.id)}"><b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.updated).toLocaleDateString()}</span></button>`).join("") : `<div class="empty">No drafts yet.</div>`; }
+const gRow = (g, inner) => `<div class="grow"><button class="gitem${g.id === gCur ? " on" : ""}" data-g="${esc(g.id)}">${inner}</button><button class="btn sm" data-ren="${esc(g.id)}" aria-label="Rename ${esc(g.title)}">Rename</button></div>`;
+function gListHtml(list) { return list.length ? list.map(g => gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.updated).toLocaleDateString()}</span>`)).join("") : `<div class="empty">No open grievances.</div>`; }
+function renameGrievance(id) {
+  const g = GRV.items.get(id); if (!g) return;
+  modal(`<h3>Rename grievance</h3><form id="renf"><input type="text" id="rent" value="${esc(g.title)}" aria-label="Grievance title" maxlength="200" style="width:100%" autofocus><div class="row" style="margin-top:12px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-close>Cancel</button></div></form>`, c => {
+    const inp = c.querySelector("#rent"); inp.select();
+    c.querySelector("#renf").onsubmit = e => { e.preventDefault(); const t = inp.value.trim(); if (!t) { inp.focus(); return; } if (t !== g.title) { g.title = t; GRV.put(g); } closeModal(); renderGriev(); toast("Renamed"); };
+  });
+}
+let gDoneQ = "";
+function gDoneHtml(list) {
+  const done = list.filter(isDone).sort((a, b) => (b.completed || b.updated) - (a.completed || a.updated));
+  if (!done.length) return `<h3>Completed grievances</h3><p class="mute small">When a grievance is settled, withdrawn or closed, set its status or press Mark completed and it's saved here.</p>`;
+  const q = gDoneQ.trim().toLowerCase(), hits = q ? done.filter(g => [g.title, g.grievant, g.gnum, g.station, g.status, g.issue].join(" ").toLowerCase().includes(q)) : done;
+  return `<h3>Completed grievances <span class="mute small" style="font-weight:400">${done.length}</span></h3>${done.length > 5 ? `<input type="search" id="gdq" placeholder="Search completed grievances" value="${esc(gDoneQ)}" style="width:100%;margin-bottom:8px">` : ""}
+    <div class="list" id="gdlist">${hits.map(g => gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.completed || g.updated).toLocaleDateString()}</span>`)).join("") || `<div class="empty">No completed grievances match.</div>`}</div>`;
+}
 function dlHtml(dls) { return dls.length ? dls.map(d => `<div class="${d.left < 0 ? "late" : ""}"><span><b>${esc(d.label)}</b></span><strong>${fDate(d.due)}</strong><span class="left">${d.left < 0 ? `${-d.left} day${d.left === -1 ? "" : "s"} past` : d.left === 0 ? "Due today" : `${d.left} day${d.left === 1 ? "" : "s"} left`}</span><span class="mute small note">${esc(d.note)}</span></div>`).join("") : `<p class="mute small" style="margin:0">Enter the date learned to see the deadline.</p>`; }
 $("#gwrap").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.tpl) { newGrievance(b.dataset.tpl); renderGriev(); return; }
   if (b.dataset.st) { openStarter(b.dataset.st); return; }
+  if (b.dataset.ren) { renameGrievance(b.dataset.ren); return; }
   if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); return; }
   const g = GRV.items.get(gCur); if (!g) return;
   if (b.dataset.cite != null) { addCite(g, $("#gwrap")._pass[+b.dataset.cite]); renderGriev(); toast("Cited"); return; }
   if (b.dataset.uncite != null) { g.cites.splice(+b.dataset.uncite, 1); GRV.put(g); renderGriev(); return; }
   const a = b.dataset.a;
   if (a === "back") { gCur = null; LS.set("jcam.gCur", null); renderGriev(); }
+  if (a === "done") { setStatus(g, "Closed"); renderGriev(); toast("Saved under Completed grievances"); }
+  if (a === "reopen") { setStatus(g, "Draft"); renderGriev(); toast("Reopened"); }
   if (a === "del") modal(`<h3>Delete “${esc(g.title)}”?</h3><p>This removes the draft from your account. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = () => { GRV.del(g.id); gCur = null; closeModal(); renderGriev(); });
   if (a === "copy") copy(assemble(g));
   if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: fileBase(g.title) + ".txt", data: assemble(g) }); } catch (err) { toast("Download not saved"); } }
@@ -666,7 +694,8 @@ $("#gwrap").addEventListener("input", e => {
 });
 $("#gwrap").addEventListener("change", e => { if (e.target.id === "stfile") { uploadStarters(e.target.files); e.target.value = ""; } });
 $("#gwrap").addEventListener("input", e => { if (e.target.id === "stq") { stQ = e.target.value; $("#stlist").innerHTML = starterListHtml(); } });
-$("#gwrap").addEventListener("change", e => { if (e.target.dataset.f === "status") { const g = GRV.items.get(gCur); g.status = e.target.value; GRV.put(g); } });
+$("#gwrap").addEventListener("change", e => { if (e.target.dataset.f === "status") { const g = GRV.items.get(gCur); const was = isDone(g); setStatus(g, e.target.value); if (was !== isDone(g)) { renderGriev(); toast(isDone(g) ? "Saved under Completed grievances" : "Moved back to open grievances"); } } });
+$("#gwrap").addEventListener("input", e => { if (e.target.id === "gdq") { gDoneQ = e.target.value; const l = $("#gdlist"), tmp = document.createElement("div"); tmp.innerHTML = gDoneHtml(GRV.all()); l.replaceWith(tmp.querySelector("#gdlist")); } });
 
 // ---------- grievance starters (.docx uploads kept on the self-hosted server) ----------
 let starters = [], starterDocs = [], stQ = "";
@@ -772,7 +801,7 @@ function openStarter(id) {
   modal(`<h3 style="margin-bottom:4px">${esc(s.title)}</h3><p class="mute small" style="margin-top:0">${esc(s.name || "")} · added ${new Date(s.created).toLocaleDateString()}${s.updated && s.updated !== s.created ? ` · updated ${new Date(s.updated).toLocaleDateString()}` : ""}</p>
     <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:15px/1.5 'Source Serif 4',Georgia,serif;border:1px solid var(--line);border-radius:8px;padding:12px">${esc(s.text || "")}</div>
     <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}<button class="btn" data-ren>Rename</button><button class="btn" data-del>Delete from server</button><button class="btn" data-close>Close</button></div>`, c => {
-    c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); gCur = g.id; LS.set("jcam.gCur", gCur); if (location.hash !== "#grievances") location.hash = "grievances"; else renderGriev(); toast("Draft started from the starter"); };
+    c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); openGrievance(g.id); toast("Draft started from the starter"); };
     c.querySelector("[data-cp]").onclick = () => copy(s.text || "");
     c.querySelector("[data-ren]").onclick = () => renameStarter(s);
     c.querySelector("[data-del]").onclick = () => modal(`<h3>Delete “${esc(s.title)}” from the server?</h3><p>This removes the starter and its stored .docx for everyone using this server. Drafts already started from it are kept. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = async () => {

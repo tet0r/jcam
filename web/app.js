@@ -947,6 +947,75 @@ async function lmouCloudAttach() {
     rebuildLmouDocs(); if (view === "lmou" && !lDraft) renderLmou();
   }, () => { });
 }
+// ---------- forms ----------
+// Frequently used forms (PDF or Word), stored on the server and listed on the Forms tab.
+let forms = [], fq = "";
+const FORM_TYPES = { pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+const formExt = name => (String(name).match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || "";
+const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+function formsAttach() {
+  S.db.collection("forms").onSnapshot(snap => {
+    if (snap.metadata.fromCache) return;
+    forms = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((x, y) => (x.title || "").localeCompare(y.title || "", undefined, { numeric: true, sensitivity: "base" }));
+    if (view === "forms") renderForms();
+  }, () => { });
+}
+function renderForms() {
+  const w = $("#fwrap"), on = !!(S.db && S.assets), canAdd = on && S.canEdit !== false;
+  const q = fq.trim().toLowerCase(), list = q ? forms.filter(f => (f.title + " " + f.name).toLowerCase().includes(q)) : forms;
+  w.innerHTML = `<h2>Forms</h2>
+    <p class="mute" style="max-width:62ch">Keep the forms you use often in one place: PS forms, RFIs, steward time requests, interview sheets. PDFs open in a new tab; Word files download.</p>
+    ${!on ? `<div class="empty">Forms are stored on your JCAM server. Open this page from the self-hosted server or the desktop app to use them.</div>` : `
+    ${canAdd ? `<div class="row" style="margin:12px 0;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">Upload forms<input type="file" id="ffiles" multiple accept=".pdf,.docx,application/pdf,${FORM_TYPES.docx}" hidden></label><span class="mute small" id="fprog">PDF or Word (.docx), several at once is fine.</span></div>` : ""}
+    ${forms.length > 6 ? `<input type="search" id="fq" value="${esc(fq)}" placeholder="Filter forms" aria-label="Filter forms" style="width:100%;max-width:420px;margin:4px 0 12px">` : ""}
+    <div class="list" id="flist">${list.map(f => {
+      const ext = formExt(f.name), pdf = ext === "pdf", href = "_blob/" + encodeURIComponent(f.file);
+      return `<div class="frow"><div class="fmain"><b>${esc(f.title)}</b><span class="mute small"><span class="tag ${pdf ? "" : "e"}">${pdf ? "PDF" : "Word"}</span> ${esc(f.name)} · ${fmtSize(f.size || 0)} · added ${new Date(f.created).toLocaleDateString()}</span></div>
+        <div class="row">${pdf ? `<a class="btn sm" href="${href}" target="_blank" rel="noopener">Open</a>` : ""}<a class="btn sm" href="${href}" download="${esc(f.name)}">Download</a>${canAdd ? `<button class="btn sm" data-fren="${esc(f.id)}">Rename</button><button class="btn sm" data-fdel="${esc(f.id)}">Delete</button>` : ""}</div></div>`;
+    }).join("") || `<div class="empty">${q ? "No form matches." : "No forms yet." + (canAdd ? " Upload the PDFs and Word files you use most." : "")}</div>`}</div>`}`;
+}
+async function uploadForms(files) {
+  const prog = $("#fprog"); let added = 0; const skipped = [];
+  for (const f of [...files].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))) {
+    const ext = formExt(f.name);
+    if (!FORM_TYPES[ext]) { skipped.push(f.name + " (not a PDF or .docx)"); continue; }
+    if (f.size > 60 * 1048576) { skipped.push(f.name + " (over 60 MB)"); continue; }
+    if (forms.some(x => x.name === f.name && x.size === f.size)) { skipped.push(f.name + " (already here)"); continue; }
+    if (prog) prog.textContent = `Uploading ${f.name}…`;
+    try {
+      const blob = f.type ? f : new Blob([f], { type: FORM_TYPES[ext] }); if (!f.type) blob.name = f.name;
+      const r = await S.assets.upload(blob);
+      const id = uid(), title = f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim() || f.name;
+      const rec = { title, name: f.name, file: r.id, size: f.size, created: Date.now(), updated: Date.now() };
+      await S.db.doc("forms/" + id).set(rec);
+      forms = forms.filter(x => x.id !== id).concat([{ id, ...rec }]); added++;
+    } catch (e) { skipped.push(f.name + " (upload failed)"); }
+  }
+  forms.sort((x, y) => (x.title || "").localeCompare(y.title || "", undefined, { numeric: true, sensitivity: "base" }));
+  renderForms();
+  const msg = `${added} form${added === 1 ? "" : "s"} added`;
+  if (skipped.length) modal(`<h3>${msg}</h3><p>Skipped:</p><ul>${skipped.map(s => `<li>${esc(s)}</li>`).join("")}</ul><div class="row"><button class="btn pri" data-close>OK</button></div>`);
+  else toast(msg);
+}
+$("#fwrap").addEventListener("change", e => { if (e.target.id === "ffiles" && e.target.files.length) { const fl = [...e.target.files]; e.target.value = ""; uploadForms(fl); } });
+$("#fwrap").addEventListener("input", e => { if (e.target.id === "fq") { fq = e.target.value; const pos = e.target.selectionStart; renderForms(); const i = $("#fq"); if (i) { i.focus(); i.setSelectionRange(pos, pos); } } });
+$("#fwrap").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const f = forms.find(x => x.id === (b.dataset.fren || b.dataset.fdel)); if (!f) return;
+  if (b.dataset.fren) modal(`<h3>Rename form</h3><form id="frenf"><input type="text" id="frent" value="${esc(f.title)}" aria-label="Form title" maxlength="200" style="width:100%" autofocus><div class="row" style="margin-top:12px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-close>Cancel</button></div></form>`, c => {
+    const inp = c.querySelector("#frent"); inp.select();
+    c.querySelector("#frenf").onsubmit = async ev => {
+      ev.preventDefault(); const t = inp.value.trim(); if (!t) { inp.focus(); return; }
+      if (t !== f.title) { try { await S.db.doc("forms/" + f.id).set({ ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== "id")), title: t, updated: Date.now() }); f.title = t; } catch (err) { toast("Couldn't rename it"); return; } }
+      closeModal(); renderForms(); toast("Renamed");
+    };
+  });
+  if (b.dataset.fdel) modal(`<h3>Delete “${esc(f.title)}”?</h3><p>This removes the file from the server for everyone using it. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
+    try { await S.db.doc("forms/" + f.id).delete(); await S.assets.delete(f.file).catch(() => { }); } catch (err) { toast("Couldn't delete it"); return; }
+    forms = forms.filter(x => x.id !== f.id); closeModal(); renderForms(); toast("Deleted");
+  });
+});
+
 function paraSplit(t) { return t.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean); }
 // An LMOU is laid out as one document: paragraphs cut by a page break are joined back
 // together, and "Item N" headings (the Article 30 items) become sections with a contents list.
@@ -1587,6 +1656,7 @@ function route() {
   if (h === "saved") { setView("saved"); renderSaved(); return; }
   if (h === "grievances") { setView("griev"); renderGriev(); return; }
   if (h === "lmou") { setView("lmou"); renderLmou(); return; }
+  if (h === "forms") { setView("forms"); renderForms(); return; }
   if (h.startsWith("lmou-")) {
     const [id, at] = h.slice(5).split("/");
     setView("lmou"); lCur = id; lDraft = null; renderLmou();
@@ -1667,7 +1737,7 @@ async function connect(local) {
       const base = db.doc("data/users/" + S.uid + "/lists");
       GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved"));
     }
-    lmouCloudAttach(); startersAttach();
+    lmouCloudAttach(); startersAttach(); formsAttach();
     let manFirst = true; // manuals added or removed elsewhere show up here
     db.collection("manuals").onSnapshot(snap => { if (snap.metadata.fromCache) return; if (manFirst && local) { manFirst = false; return; } manFirst = false; loadManuals(); }, () => { });
     db.collection("editions").onSnapshot(snap => {
@@ -1688,7 +1758,7 @@ async function connect(local) {
     }, () => { });
   }
   if (!ED) return;
-  if (view === "griev") renderGriev(); if (view === "ed") renderEd(); if (view === "lmou") renderLmou();
+  if (view === "griev") renderGriev(); if (view === "ed") renderEd(); if (view === "lmou") renderLmou(); if (view === "forms") renderForms();
 }
 start();
 }

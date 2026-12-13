@@ -78,6 +78,8 @@ main{padding:24px max(4vw,16px) 80px}
 .blk b{font-weight:600}
 .ref{position:absolute;left:-4.2em;top:8px;font:600 12px Inter,sans-serif;color:var(--blue);background:var(--bg);border:1px solid var(--boxline);border-radius:5px;padding:1px 5px}
 .pgm{display:flex;align-items:center;gap:10px;font:500 12px Inter,sans-serif;color:var(--mute);margin:1.4em 0 .8em}
+.frow{display:flex;justify-content:space-between;align-items:center;gap:10px 16px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.frow .fmain{display:flex;flex-direction:column;gap:4px;min-width:0}.frow .fmain b{overflow-wrap:anywhere}
 .pgm::after{content:"";flex:1;border-top:1px dashed var(--line)}
 .lpj{display:inline-block;font:500 11px Inter,sans-serif;color:var(--mute);border:1px dashed var(--line);border-radius:4px;padding:0 4px;margin:0 4px;vertical-align:1px}
 .lmtoc{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:12px 0 20px;font:14px Inter,sans-serif;max-width:62ch}
@@ -174,7 +176,7 @@ a.cite{text-decoration:underline dotted}
   <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>JCAM Reader</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button></div>
   <div class="navrow">
   <nav class="tabs" id="tabs">
-    <a href="#read" data-v="read">Read</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
+    <a href="#read" data-v="read">Read</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#forms" data-v="forms">Forms</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
   </nav>
   <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
   </div>
@@ -194,6 +196,7 @@ a.cite{text-decoration:underline dotted}
     <section class="view" id="v-saved"><div class="wrap" style="max-width:860px"><h2>Saved passages</h2><p class="mute">Tap any paragraph while reading and choose Save. Notes stay with each passage.</p><div id="savedList" class="list"></div></div></section>
     <section class="view" id="v-griev"><div class="wrap" id="gwrap"></div></section>
     <section class="view" id="v-lmou"><div class="wrap" id="lwrap"></div></section>
+    <section class="view" id="v-forms"><div class="wrap" style="max-width:860px" id="fwrap"></div></section>
 <section class="view" id="v-man"><div class="wrap" style="max-width:860px" id="mwrap"></div></section>
 <section class="view" id="v-res"><div class="wrap" style="max-width:860px" id="rwrap"></div></section>
     <section class="view" id="v-ed"><div class="wrap" style="max-width:860px" id="edwrap"></div></section>

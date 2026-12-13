@@ -203,15 +203,49 @@ function blockHtml(b, bi, ci, key = "jcam") {
   const lvl = b.lvl ? ` lv${Math.min(3, b.lvl)}` : "";
   return `<div class="blk ${b.k}${lvl}"${id} data-b="${bi}">${chip}${saved}${markTerms(linkify(b.h, key), hlTerms)}</div>`;
 }
-function manualBody(B, c, ci) { // runs of table rows become one table
-  const out = []; let rows = [];
-  const endRows = () => { if (rows.length) { out.push(`<div class="mtab"><table><tbody>${rows.join("")}</tbody></table></div>`); rows = []; } };
-  c.blocks.forEach((b, bi) => {
-    if (b.k === "row") { rows.push(`<tr>${b.cells.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`); return; }
-    endRows(); out.push(blockHtml(b, bi, ci, B.key));
+// A heading and the text under it are selected, saved and quoted as one passage.
+// In a manual that is everything up to the next heading (a numbered section like ELM 432.32).
+// In the JCAM it is the run of contract language, or of explanation, right under the heading.
+// A section too long to quote sensibly keeps only its first paragraph with the heading.
+const isHead = b => b && (b.k === "h" || b.k === "sec");
+const GROUP_MAX = 6000; // characters
+function sectionGroups(blocks, wholeSection) {
+  const groups = new Map(); // first block index -> last block index
+  const fam = b => b.k === "c" ? "c" : "e";
+  blocks.forEach((b, bi) => {
+    if (!isHead(b)) return;
+    let end = -1, first = -1, size = 0, f = null;
+    for (let k = bi + 1; k < blocks.length; k++) {
+      const x = blocks[k];
+      if (x.k === "pg") continue;
+      if (isHead(x) || !(x.h || x.cells)) break;
+      if (!wholeSection) { if (f === null) f = fam(x); else if (fam(x) !== f) break; }
+      size += (x.h || "").length + (x.cells || []).join(" ").length;
+      if (first < 0) first = k;
+      end = k;
+    }
+    if (size > GROUP_MAX) end = first;
+    if (end > bi) groups.set(bi, end);
   });
-  endRows();
+  return groups;
+}
+function groupedHtml(blocks, wholeSection, one, wrapRows) {
+  const groups = sectionGroups(blocks, wholeSection), out = [];
+  let end = -1;
+  blocks.forEach((b, bi) => {
+    if (groups.has(bi)) { if (wrapRows) out.push(wrapRows()); end = groups.get(bi); out.push(`<div class="blk grp" data-g="${bi}-${end}">`); }
+    out.push(one(b, bi));
+    if (bi === end) { if (wrapRows) out.push(wrapRows()); out.push(`</div>`); end = -1; }
+  });
   return out.join("");
+}
+function manualBody(B, c, ci) { // runs of table rows become one table
+  let rows = [];
+  const endRows = () => { if (!rows.length) return ""; const h = `<div class="mtab"><table><tbody>${rows.join("")}</tbody></table></div>`; rows = []; return h; };
+  return groupedHtml(c.blocks, true, (b, bi) => {
+    if (b.k === "row") { rows.push(`<tr>${b.cells.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`); return ""; }
+    return endRows() + blockHtml(b, bi, ci, B.key);
+  }, endRows) + endRows();
 }
 function renderChapter(ci) {
   if (BOOK !== "jcam" && MAN[BOOK]) return renderManChapter(MAN[BOOK], ci);
@@ -230,7 +264,7 @@ function renderChapter(ci) {
       else rows.push(`<tr><td colspan="4" style="padding-top:12px"><b>${markTerms(linkify(b.h), hlTerms)}</b></td></tr>`);
     });
     body = `<table class="ix"><tbody>${rows.join("")}</tbody></table>`;
-  } else body = c.blocks.map((b, bi) => blockHtml(b, bi, ci)).join("");
+  } else body = groupedHtml(c.blocks, false, (b, bi) => blockHtml(b, bi, ci)); // JCAM: heading + the run under it
   const prev = ED.chapters[ci - 1], next = ED.chapters[ci + 1];
   $("#doc").innerHTML = `<div class="eyebrow">${esc(chLabel(c))} · begins page ${esc(c.page)}</div><h1>${esc(c.title)}</h1>
     <p class="mute small" style="font-family:Inter,sans-serif">Shaded boxes are National Agreement language; plain text is the joint JCAM explanation. Tap a paragraph to save, cite, or add it to a grievance.</p>${body}
@@ -259,6 +293,16 @@ function passageFrom(el) {
     const L = lmous.find(x => x.id === lid);
     return { src: "l", lid, edition: L ? L.title : "Local MOU", ch: L ? L.title : "", pg: "page " + (+pi + 1), ref: "", text: el.textContent.trim(), key: el.dataset.lp };
   }
+  if (el.dataset.g) { // a heading with its text
+    const [s, e] = el.dataset.g.split("-").map(Number);
+    const man = BOOK !== "jcam" && MAN[BOOK], B = man ? MAN[BOOK] : null, c = (man ? B.ed : ED).chapters[curCh], h = c.blocks[s];
+    const part = b => b.h ? strip(b.h) : (b.cells || []).join(" · ");
+    const body = c.blocks.slice(s + 1, e + 1).filter(b => b.k !== "pg"), head = part(h);
+    const text = head + (/[.:;?!]$/.test(head) ? " " : ". ") + body.map(part).join(" ");
+    const base = { bi: s, pg: h.pg, kind: body[0].k, text, chId: c.id };
+    if (man) return { ...base, src: "m", mk: B.key, short: B.info.short, edDate: B.ed.edition || "", edition: manEdLabel(B.key), ch: `${B.info.short} ${manChLabel(c)}`, ref: h.r || "", key: savedKey(B.key, curCh, s) };
+    return { ...base, src: "j", edition: ED.title, ch: chLabel(c), ref: h.r || body[0].r || c.num || "", key: `${curCh}:${s}` };
+  }
   if (BOOK !== "jcam" && MAN[BOOK]) { // manual paragraph
     const B = MAN[BOOK], c = B.ed.chapters[curCh], bi = +el.dataset.b, b = c.blocks[bi];
     return { src: "m", mk: B.key, short: B.info.short, edDate: B.ed.edition || "", edition: manEdLabel(B.key), chId: c.id, ch: `${B.info.short} ${manChLabel(c)}`, bi, pg: b.pg, ref: b.r || "", kind: b.k, text: b.h ? strip(b.h) : "", key: savedKey(B.key, curCh, bi) };
@@ -282,7 +326,7 @@ document.addEventListener("click", e => {
     if (t === "griev") pickGrievance(p);
     return;
   }
-  const blk = e.target.closest("#doc .blk, #lwrap .blk");
+  const one = e.target.closest("#doc .blk, #lwrap .blk"), blk = one && (one.closest(".grp") || one);
   if (blk && !e.target.closest("a") && !window.getSelection().toString()) {
     const was = blk.classList.contains("sel");
     $$(".blk.sel").forEach(x => x.classList.remove("sel"));
@@ -410,7 +454,8 @@ function savePassage(p) {
   if (ex) { toast("Already saved"); return; }
   SAVED.put({ id: uid(), ...p, note: "", created: Date.now() });
   refreshSavedKeys(); toast("Saved — see the Saved tab");
-  const el = tools.closest(".blk"); if (el && !el.querySelector(".bm")) el.insertAdjacentHTML("afterbegin", `<span class="bm">★</span>`);
+  let el = tools.closest(".blk"); if (el && el.classList.contains("grp")) el = el.querySelector(".blk");
+  if (el && !el.querySelector(".bm")) el.insertAdjacentHTML("afterbegin", `<span class="bm">★</span>`);
 }
 function passageHref(p) {
   if (p.src === "l") return "#lmou-" + p.lid;
@@ -457,6 +502,7 @@ function passageHeading(p) { // the nearest heading above the passage, e.g. "Max
   const ed = p.src === "m" ? MAN[p.mk] && MAN[p.mk].ed : p.src === "j" ? ED : null;
   if (!ed || p.bi == null) return "";
   const c = ed.chapters.find(x => x.id === p.chId); if (!c) return "";
+  if (isHead(c.blocks[p.bi])) return strip(c.blocks[p.bi].h || ""); // a heading saved with its text
   const own = c.blocks[p.bi] && (c.blocks[p.bi].h || "").match(/^<b>([^<]{3,120})<\/b>/);
   if (own) return own[1];
   for (let i = p.bi - 1; i >= 0 && i >= p.bi - 40; i--) { const b = c.blocks[i]; if (b && (b.k === "h" || b.k === "sec")) return strip(b.h || ""); }

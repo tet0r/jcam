@@ -105,6 +105,25 @@ function chapterMeta(title) {
   return { id: slug, num: null, title: t.replace(/-\d+$/, ""), kind };
 }
 
+// The first pages are a scanned cover letter and decorative covers. Drop the scanner's
+// misreads of the signatures, mend the signer's name, and join cover words that came
+// out one heading per line into a single heading.
+function tidyFront(C) {
+  const plain = b => (b.h || "").replace(/<[^>]+>/g, "");
+  const out = [];
+  for (const b of C.blocks) {
+    if (b.k === "pg") { out.push(b); continue; }
+    const t = plain(b).trim();
+    if (!/[A-Za-z]{3}/.test(t) || (t.length < 20 && /[~{}|\\]/.test(t))) continue; // signature scan noise
+    if (b.h) b.h = b.h.replace(/\bMich\w*:?\s*~?\s*\.?\s*(?=Elston\b)/, "Michael J. ").replace(/\s+~\s+/g, " ").replace(/\s+([,.])/g, "$1");
+    const last = out[out.length - 1];
+    if (b.k === "h" && last && last.k === "h" && last.pg === b.pg) { last.h = plain(last) + " " + t; continue; }
+    out.push(b);
+  }
+  C.blocks = out;
+  C.sub = out.filter(b => b.k === "h" && b.id && plain(b).length <= 60).map(b => ({ id: b.id, t: plain(b).replace(/:$/, ""), l: 1 }));
+}
+
 export async function parseJcam(doc, { onProgress } = {}) {
   const N = doc.numPages;
   let chapters = await outlineChapters(doc);
@@ -130,6 +149,7 @@ export async function parseJcam(doc, { onProgress } = {}) {
   for (const ch of chapters) {
     const meta = chapterMeta(ch.title);
     const C = { ...meta, page: labels[ch.p], sub: [], blocks: [] };
+    const cover = meta.kind === "front" && ch.p === 0; // the pages before the Introduction
     const isArt = meta.kind === "article", tabular = meta.kind !== "article" && meta.kind !== "front";
     let para = null, prev = null, curRef = meta.num ? meta.num : null, pendingAnchors = [];
     const usedIds = new Set();
@@ -167,6 +187,7 @@ export async function parseJcam(doc, { onProgress } = {}) {
     };
     for (let pi = ch.p; pi < ch.end; pi++) {
       const pg = pages[pi], label = labels[pi];
+      if (cover) flush(); // the cover letter and cover pages don't carry paragraphs over
       C.blocks.push({ k: "pg", pg: label });
       if (isArt) for (const a of pg.anchors) {
         const m = a.text.match(/^(\d{1,2}\.\d{1,2}(?:\.[A-Za-z0-9]{1,3})*)$/);
@@ -235,6 +256,7 @@ export async function parseJcam(doc, { onProgress } = {}) {
       // anchors left unattached at the bottom of a page carry over
     }
     flush();
+    if (cover) tidyFront(C);
     C.sub.forEach(s => delete s.mou);
     result.chapters.push(C);
   }

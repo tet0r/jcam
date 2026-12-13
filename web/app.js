@@ -288,10 +288,16 @@ tools.className = "tools";
 tools.innerHTML = `<button data-t="save">☆ Save</button><button data-t="cite">Copy citation</button><button data-t="quote">Copy quote</button><button data-t="griev">+ Grievance</button>`;
 function cur() { const el = tools.closest(".blk"); if (!el) return null; return passageFrom(el); }
 function passageFrom(el) {
-  if (el.dataset.lp) { // local MOU paragraph
-    const [lid, pi, qi] = el.dataset.lp.split(":");
-    const L = lmous.find(x => x.id === lid);
-    return { src: "l", lid, edition: L ? L.title : "Local MOU", ch: L ? L.title : "", pg: "page " + (+pi + 1), ref: "", text: el.textContent.trim(), key: el.dataset.lp };
+  if (el.dataset.lp || el.dataset.lg) { // local MOU paragraph, or an item with its text
+    const [lid, x, y] = (el.dataset.lg || el.dataset.lp).split(":");
+    const L = lmous.find(v => v.id === lid), Y = lmouLayout(lid);
+    const s = el.dataset.lg ? +x : +y, e = +y, ps = Y.paras.slice(s, e + 1);
+    const first = ps[0].pi, last = Math.max(...ps.map(p => p.joins.length ? p.joins[p.joins.length - 1].pi : p.pi));
+    const head = ps[0].head && ps.length > 1 ? ps.shift().t : "";
+    const body = ps.map(p => p.t.replace(/\s*\n\s*/g, " ")).join(" ");
+    const text = head ? head + (/[.:;?!]$/.test(head) ? " " : ". ") + body : body;
+    const it = Y.paras[s].item;
+    return { src: "l", lid, para: s, edition: L ? L.title : "Local MOU", ch: L ? L.title : "", pg: first === last ? "page " + (first + 1) : `pages ${first + 1}–${last + 1}`, ref: it ? "Item " + it.n : "", text, key: `${lid}:${s}:${e}` };
   }
   if (el.dataset.g) { // a heading with its text
     const [s, e] = el.dataset.g.split("-").map(Number);
@@ -311,7 +317,7 @@ function passageFrom(el) {
   return { src: "j", edition: ED.title, chId: c.id, ch: chLabel(c), bi, pg: b.pg, ref: b.r || c.num || "", kind: b.k, text: b.h ? strip(b.h) : (b.cells || []).join(" · "), key: `${curCh}:${bi}` };
 }
 function citeOf(p) {
-  if (p.src === "l") return `${p.edition}, ${p.pg}`;
+  if (p.src === "l") return `${p.edition}${p.ref ? ", " + p.ref : ""}, ${p.pg}`;
   if (p.src === "m") return `${p.short || "Manual"}${p.ref ? " " + p.ref : ""}${p.edDate ? ` (${p.edDate})` : ""}, p. ${p.pg}`;
   return `${p.edition}, p. ${p.pg}${p.ref ? `, Article ${p.ref}` : ""}`;
 }
@@ -397,7 +403,7 @@ function runSearch() {
     `<p class="mute small">${res.length >= 300 ? "300+" : res.length} passage${res.length === 1 ? "" : "s"}</p>` +
     res.map(({ d }) => {
       if (d.src === "s") return `<a class="res" href="#grievances" data-sid="${esc(d.sid)}"><div class="meta"><span class="tag l">Grievance starter</span><span>${esc(d.title)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
-      if (d.src === "l") return `<a class="res" href="#lmou-${esc(d.lid)}" data-lp="${esc(d.lid)}:${d.pi}"><div class="meta"><span class="tag l">Local MOU</span><span>${esc(d.title)}</span><span>page ${d.pi + 1}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
+      if (d.src === "l") return `<a class="res" href="#lmou-${esc(d.lid)}/p${d.qi}"><div class="meta"><span class="tag l">Local MOU</span><span>${esc(d.title)}${d.item ? " · " + esc(d.item) : ""}</span><span>page ${d.pi + 1}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
       if (d.src === "m") { const M = MAN[d.mk], c = M.ed.chapters[d.ci], b = c.blocks[d.bi]; return `<a class="res" href="#m/${d.mk}/b${d.ci}-${d.bi}"><div class="meta"><span class="tag m">${esc(M.info.short)}</span><span>${esc(c.title)}${b.r ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`; }
       const c = ED.chapters[d.ci], b = c.blocks[d.bi];
       return `<a class="res" href="#b${d.ci}-${d.bi}"><div class="meta"><span class="tag ${d.k === "c" ? "" : "e"}">${d.k === "c" ? "Contract" : "JCAM"}</span><span>${esc(chLabel(c))}${b.r && b.r !== c.num ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
@@ -458,7 +464,7 @@ function savePassage(p) {
   if (el && !el.querySelector(".bm")) el.insertAdjacentHTML("afterbegin", `<span class="bm">★</span>`);
 }
 function passageHref(p) {
-  if (p.src === "l") return "#lmou-" + p.lid;
+  if (p.src === "l") return "#lmou-" + p.lid + (p.para != null ? "/p" + p.para : "");
   if (p.src === "m") { const M = MAN[p.mk]; return M && p.edition === manEdLabel(p.mk) && M.ix.chById.has(p.chId) ? `#m/${p.mk}/b${M.ix.chById.get(p.chId)}-${p.bi}` : `#m/${p.mk}/${p.chId || ""}`; }
   if (p.edition === ED.title && IX.chById.has(p.chId)) return `#b${IX.chById.get(p.chId)}-${p.bi}`;
   return "#" + (p.chId || "read");
@@ -926,7 +932,7 @@ ${JSON.stringify(pass, null, 1)}`;
 let lmous = [], lmouPages = {}, lmouDocs = [], lCur = null, lDraft = null;
 function rebuildLmouDocs() {
   lmouDocs = [];
-  for (const L of lmous) (lmouPages[L.id] || []).forEach((t, pi) => { if (t) lmouDocs.push({ src: "l", lid: L.id, title: L.title, pi, k: "l", t, lt: t.toLowerCase() }); });
+  for (const L of lmous) lmouLayout(L.id).paras.forEach((p, qi) => lmouDocs.push({ src: "l", lid: L.id, title: L.title, pi: p.pi, qi, item: p.item ? "Item " + p.item.n : "", k: "l", t: p.t, lt: p.t.toLowerCase() }));
 }
 function lmouLocalLoad() { lmous = LS.get("jcam.lmous", []); lmouPages = LS.get("jcam.lmouPages", {}); rebuildLmouDocs(); }
 function lmouLocalSave() { LS.set("jcam.lmous", lmous); LS.set("jcam.lmouPages", lmouPages); }
@@ -942,6 +948,87 @@ async function lmouCloudAttach() {
   }, () => { });
 }
 function paraSplit(t) { return t.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean); }
+// An LMOU is laid out as one document: paragraphs cut by a page break are joined back
+// together, and "Item N" headings (the Article 30 items) become sections with a contents list.
+const LM_ITEM = /^item\s*(?:no\.?|number|#)?\s*(\d{1,2})\b\s*[.:)\-–—]?\s*(.*)$/i;
+const LM_NUMHEAD = /^(\d{1,2})[.)]\s+([^a-z]{3,100})$/; // "4. LOCAL LEAVE PROGRAM"
+const LM_START = /^(\(?[A-Za-z0-9]{1,3}[.)]\s|[•▪●◦\-–]\s|(item|article|section)\b)/i;
+const LM_END = /[.:;?!)\]"”’]$/;
+const lmouCache = new Map();
+function lmouLayout(lid) {
+  const pages = lmouPages[lid] || [], sig = pages.join("\u0001");
+  const hit = lmouCache.get(lid); if (hit && hit.sig === sig) return hit;
+  let paras = [];
+  pages.forEach((txt, pi) => paraSplit(txt || "").forEach((t, k) => {
+    const prev = paras[paras.length - 1];
+    const lines = prev ? prev.t.split("\n") : [], lastLine = (lines[lines.length - 1] || "").trim();
+    const headish = prev && ((lines.length === 1 && prev.t.length < 100) || (lastLine.length < 100 && !/[a-z]/.test(lastLine)) || (lines.length <= 2 && LM_ITEM.test(lines[0].trim()))); // a heading at the foot of a sheet
+    if (k === 0 && prev && !LM_END.test(prev.t) && !headish && !LM_START.test(t)) { prev.joins.push({ at: prev.t.length + 1, pi }); prev.t += " " + t; return; }
+    paras.push({ t, pi, joins: [] });
+  }));
+  const findItems = re => {
+    const out = []; let last = 0;
+    paras.forEach((p, i) => {
+      const first = p.t.split("\n")[0].trim(), m = first.length <= 120 && first.match(re);
+      if (!m || (re === LM_NUMHEAD && +m[1] <= last)) return;
+      last = +m[1]; out.push({ i, n: +m[1], line: first, title: m[2].trim() });
+    });
+    return out;
+  };
+  let heads = findItems(LM_ITEM);
+  if (heads.length < 3) { const alt = findItems(LM_NUMHEAD); if (alt.length >= 3) heads = alt; else if (!heads.length) heads = []; }
+  // a heading line becomes its own paragraph; text on the following lines stays as the body
+  const items = [];
+  if (heads.length) {
+    const at = new Map(heads.map(h => [h.i, h])), out = [];
+    paras.forEach((p, i) => {
+      const h = at.get(i);
+      if (!h) { out.push(p); return; }
+      const lines = p.t.split("\n"); let line = lines.shift().trim(), title = h.title;
+      if (!title && lines.length && lines[0].trim().length < 100 && !LM_START.test(lines[0].trim())) { title = lines[0].trim(); line += " — " + lines.shift().trim(); }
+      const item = { n: h.n, title, line, at: out.length };
+      items.push(item);
+      out.push({ t: line, pi: p.pi, joins: [], head: item });
+      const rest = lines.join("\n").trim();
+      if (rest) { const shift = p.t.length - rest.length; out.push({ t: rest, pi: p.pi, joins: p.joins.filter(j => j.at > shift).map(j => ({ at: j.at - shift, pi: j.pi })) }); }
+    });
+    paras = out;
+    let cur = null; paras.forEach(p => { if (p.head) cur = p.head; p.item = cur; });
+    items.forEach((it, k) => { it.end = k + 1 < items.length ? items[k + 1].at - 1 : paras.length - 1; });
+  }
+  const res = { sig, paras, items };
+  lmouCache.set(lid, res);
+  return res;
+}
+function lmouBody(L) {
+  const Y = lmouLayout(L.id), out = [];
+  let shown = -1;
+  const marks = pi => { let s = ""; while (shown < pi) { shown++; s += `<div class="pgm" id="lp-${shown}">Page ${shown + 1}</div>`; } return s; };
+  const para = (p, qi) => {
+    let html = "", from = 0;
+    for (const j of p.joins) { html += esc(p.t.slice(from, j.at)) + `<span class="lpj" id="lp-${j.pi}" title="The text continues on page ${j.pi + 1}">p. ${j.pi + 1}</span>`; from = j.at; shown = Math.max(shown, j.pi); }
+    html += esc(p.t.slice(from));
+    return `<div class="blk ${p.head ? "h" : "e"}" id="lm-p${qi}" data-lp="${esc(L.id)}:${p.pi}:${qi}">${markTerms(html.replace(/\n/g, "<br>"), hlTerms)}</div>`;
+  };
+  // an item is selected as a whole: its heading and text, or just the heading and first paragraph when it is very long
+  const groups = new Map();
+  for (const it of Y.items) {
+    if (it.end <= it.at) continue;
+    const size = Y.paras.slice(it.at + 1, it.end + 1).reduce((n, p) => n + p.t.length, 0);
+    groups.set(it.at, size > GROUP_MAX ? it.at + 1 : it.end);
+  }
+  let end = -1;
+  Y.paras.forEach((p, qi) => {
+    const m = marks(p.pi);
+    if (groups.has(qi)) { out.push(m); end = groups.get(qi); out.push(`<div class="blk grp" id="lm-i${p.head.n}" data-lg="${esc(L.id)}:${qi}:${end}">`); }
+    else out.push(m);
+    out.push(para(p, qi));
+    if (qi === end) { out.push("</div>"); end = -1; }
+  });
+  out.push(marks((lmouPages[L.id] || []).length - 1));
+  const toc = Y.items.length ? `<nav class="lmtoc" aria-label="Items"><b>Items</b>${Y.items.map(it => `<a href="#lmou-${esc(L.id)}/p${it.at}">${esc(it.line)}</a>`).join("")}</nav>` : "";
+  return toc + out.join("");
+}
 function renderLmou() {
   const w = $("#lwrap");
   if (lDraft) return renderLmouDraft();
@@ -958,16 +1045,16 @@ function renderLmou() {
   w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button>${canAdd ? `<div class="row"><button class="btn sm" data-a="edit">Edit text</button><button class="btn sm" data-a="ldel">Delete</button></div>` : ""}</div>
     <article class="doc"><div class="eyebrow">Local MOU${L.office ? " · " + esc(L.office) : ""}${L.effective ? " · " + esc(L.effective) : ""}</div><h1>${esc(L.title)}</h1>
     ${(L.files || []).length ? `<p class="small" style="font-family:Inter,sans-serif">Originals: ${L.files.map(f => `<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
-    ${pages.map((t, pi) => `<div class="pgm" id="lp-${pi}">Page ${pi + 1}</div>` + paraSplit(t || "").map((p, qi) => `<div class="blk e" data-lp="${esc(L.id)}:${pi}:${qi}">${markTerms(esc(p).replace(/\n/g, "<br>"), hlTerms)}</div>`).join("")).join("")}</article>`;
+    ${lmouBody(L)}</article>`;
 }
 function renderLmouDraft() {
   const d = lDraft, w = $("#lwrap");
   w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="cancel">← Cancel</button></div>
   <h2>${d.id ? "Edit" : "Add a"} local MOU</h2>
   <div class="form" style="max-width:760px"><label>Title<input type="text" data-d="title" value="${esc(d.title)}" placeholder="e.g. Branch LMOU 2025–2028"></label><label>Installation / office<input type="text" data-d="office" value="${esc(d.office)}"></label><label>Effective dates<input type="text" data-d="effective" value="${esc(d.effective)}"></label></div>
-  ${d.id ? "" : `<div class="card" style="margin:16px 0;max-width:760px"><b>Files</b><p class="small mute">PDF, JPEG or PNG; several at once is fine (pages are kept in the order chosen).${S.sample ? "" : " Photos need Claude to transcribe them — open this page from Claude, or paste the text by hand below."}</p>
+  ${d.id ? "" : `<div class="card" style="margin:16px 0;max-width:760px"><b>Files</b><p class="small mute">PDF, JPEG or PNG; several at once is fine. Files are added in file-name order (page2 before page10); use ↑ and ↓ to fix the order. Text that runs from one sheet onto the next is joined back together, and "Item 1", "Item 2"… headings become a contents list.${S.sample ? "" : " Photos need Claude to transcribe them — open this page from Claude, or paste the text by hand below."}</p>
     <input type="file" id="lfiles" multiple accept="application/pdf,image/jpeg,image/png,image/webp"><div id="lprog" class="small mute" style="margin-top:8px"></div></div>`}
-  <div id="lpages">${d.pages.map((p, i) => `<div class="fld"><span>Page ${i + 1} <span class="mute small" style="font-weight:400">${esc(p.how || "")}</span></span><textarea data-p="${i}" rows="10">${esc(p.text)}</textarea></div>`).join("")}</div>
+  <div id="lpages">${pageFields()}</div>
   <div class="row" style="margin:12px 0"><button class="btn" data-a="addpage">Add a blank page</button><button class="btn pri" data-a="lsave" ${d.busy ? "disabled" : ""}>Save LMOU</button></div>`;
 }
 async function getPdfjs() {
@@ -988,8 +1075,8 @@ async function transcribe(blob) {
 }
 async function processFiles(files) {
   const d = lDraft, prog = $("#lprog");
-  d.files = [...files];
-  for (const f of files) {
+  d.files = [...files].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" }));
+  for (const f of d.files) {
     if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
       const pdfjs = await getPdfjs();
       const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
@@ -1017,7 +1104,11 @@ async function processFiles(files) {
   }
   prog.textContent = `Done: ${d.pages.length} page(s). Check the text, then Save.`;
 }
-function renderLmouPagesOnly() { const box = $("#lpages"); if (box) box.innerHTML = lDraft.pages.map((p, i) => `<div class="fld"><span>Page ${i + 1} <span class="mute small" style="font-weight:400">${esc(p.how || "")}</span></span><textarea data-p="${i}" rows="10">${esc(p.text)}</textarea></div>`).join(""); }
+function pageFields() {
+  const n = lDraft.pages.length;
+  return lDraft.pages.map((p, i) => `<div class="fld lpf"><div class="lph"><span>Page ${i + 1} <span class="mute small" style="font-weight:400">${esc(p.how || "")}</span></span><span class="row"><button class="btn sm" type="button" data-a="pup" data-i="${i}" ${i ? "" : "disabled"} aria-label="Move page ${i + 1} up">↑</button><button class="btn sm" type="button" data-a="pdown" data-i="${i}" ${i < n - 1 ? "" : "disabled"} aria-label="Move page ${i + 1} down">↓</button><button class="btn sm" type="button" data-a="pdel" data-i="${i}" aria-label="Remove page ${i + 1}">Remove</button></span></div><textarea data-p="${i}" rows="10" aria-label="Page ${i + 1} text">${esc(p.text)}</textarea></div>`).join("");
+}
+function renderLmouPagesOnly() { const box = $("#lpages"); if (box) box.innerHTML = pageFields(); }
 async function saveLmou() {
   const d = lDraft;
   if (!d.title.trim()) { toast("Give it a title"); return; }
@@ -1047,6 +1138,8 @@ $("#lwrap").addEventListener("click", async e => {
   if (a === "cancel") { lDraft = null; renderLmou(); }
   if (a === "addpage") { lDraft.pages.push({ text: "", how: "typed" }); renderLmouPagesOnly(); }
   if (a === "lsave") saveLmou();
+  if (a === "pup" || a === "pdown") { const i = +b.dataset.i, j = a === "pup" ? i - 1 : i + 1, P = lDraft.pages; if (j < 0 || j >= P.length) return; [P[i], P[j]] = [P[j], P[i]]; renderLmouPagesOnly(); const nb = $(`#lpages [data-a="${a}"][data-i="${j}"]`); if (nb && !nb.disabled) nb.focus(); }
+  if (a === "pdel") { const i = +b.dataset.i; if (lDraft.pages[i].text.trim() && !confirm(`Remove page ${i + 1} and its text?`)) return; lDraft.pages.splice(i, 1); renderLmouPagesOnly(); }
   if (a === "edit") { const L = lmous.find(x => x.id === lCur); lDraft = { id: L.id, title: L.title, office: L.office || "", effective: L.effective || "", pages: (lmouPages[L.id] || []).map(t => ({ text: t, how: "" })) }; renderLmou(); }
   if (a === "ldel") { const L = lmous.find(x => x.id === lCur); modal(`<h3>Delete “${esc(L.title)}”?</h3><p>This removes its text and stored originals for everyone using this page. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
     closeModal();
@@ -1494,7 +1587,13 @@ function route() {
   if (h === "saved") { setView("saved"); renderSaved(); return; }
   if (h === "grievances") { setView("griev"); renderGriev(); return; }
   if (h === "lmou") { setView("lmou"); renderLmou(); return; }
-  if (h.startsWith("lmou-")) { setView("lmou"); lCur = h.slice(5); lDraft = null; renderLmou(); return; }
+  if (h.startsWith("lmou-")) {
+    const [id, at] = h.slice(5).split("/");
+    setView("lmou"); lCur = id; lDraft = null; renderLmou();
+    const t = at && /^p\d+$/.test(at) && document.getElementById("lm-" + at);
+    requestAnimationFrame(() => { if (t) { t.scrollIntoView({ block: "start" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); } else window.scrollTo(0, 0); });
+    return;
+  }
   if (h === "settings" || h === "editions") { setView("ed"); renderEd(); return; }
   if (h === "resources") { setView("res"); renderRes(); return; }
   if (h === "manuals") { setView("man"); renderMan(); return; }

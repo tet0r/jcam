@@ -6,14 +6,15 @@ A steward's reader for the NALC–USPS **Joint Contract Administration Manual (J
 
 ## Screenshots
 
-| Light | Dark |
-|---|---|
-| ![Reading Article 8.5 in light mode](docs/screenshots/reader-light.png) | ![Reading Article 8.5 in dark mode](docs/screenshots/reader-dark.png) |
-| ![Search results in light mode](docs/screenshots/search-light.png) | ![Search results in dark mode](docs/screenshots/search-dark.png) |
-| ![A grievance being written, in light mode](docs/screenshots/grievance-light.png) | ![A grievance being written, in dark mode](docs/screenshots/grievance-dark.png) |
-| ![The Grievances tab in light mode](docs/screenshots/grievances-light.png) | ![The Grievances tab in dark mode](docs/screenshots/grievances-dark.png) |
+![Reading Article 8.5](docs/screenshots/reader-dark.png)
 
-The grievances in the screenshots are made-up examples.
+![Search results](docs/screenshots/search-dark.png)
+
+![A grievance being written](docs/screenshots/grievance-dark.png)
+
+![The Grievances tab](docs/screenshots/grievances-dark.png)
+
+The grievances in the screenshots are made-up examples. Light and system themes are also available.
 
 ## Install
 

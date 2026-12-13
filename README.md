@@ -52,8 +52,8 @@ The app shows a notice when a new version is out.
 - **Read**: every article, with contract language set apart from the explanation. References like "Article 15.2" are links.
 - **Search**: search for words or "exact phrases", or jump straight to `8.5.G` or `p. 8-4`.
 - **Grievances**:
-  - 14 templates, each with Article 15 deadlines, a facts checklist and an information-request letter.
-  - Upload your own .docx grievance starters.
+  - 88 NALC grievance starters are included (Word files in [starters/](starters)). Open one to read it, or start a grievance with its issue, facts, contentions and remedy filled in. You can rename, download or delete them, and upload your own.
+  - 14 basic templates, each with Article 15 deadlines, a facts checklist and an information-request letter.
   - Download the finished write-up as .docx or .txt.
   - Completed grievances are kept in their own list.
 - **Manuals and local MOUs**: add the ELM, M-39 and M-41, or import your LMOU from a PDF or photos.
@@ -119,6 +119,7 @@ web/        browser app
 server/     Node server: static files, JSON store, uploads, downloads, Claude proxy
 desktop/    Electron wrapper (portable .exe, installer, AppImage, dmg)
 tools/      build-edition.mjs
+starters/   grievance starters (.docx) added to the Grievances tab on first start
 docs/       screenshots
 ```
 

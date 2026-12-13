@@ -58,7 +58,7 @@ export function readDocx(buf) {
     let text = "";
     for (const r of body.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(tab|br|cr)\b[^>]*\/>/g)) text += r[1] != null ? ent(r[1]) : r[2] === "tab" ? "\t" : "\n";
     text = text.replace(/[  ]+/g, " ").trim();
-    const list = /<w:numPr>/.test(body);
+    const list = /<w:numPr>/.test(body) && !/<w:numId w:val="0"\s*\/>/.test(body); // numId 0 means "not a list"
     paras.push({ text: list && text ? "• " + text : text, style: styles[sid] || sid.toLowerCase() });
   }
   const core = parts["docProps/core.xml"] || "";

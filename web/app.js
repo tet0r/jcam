@@ -612,10 +612,10 @@ function renderGriev(fromRemote) {
   if (gCur && !GRV.items.has(gCur)) gCur = null;
   const g = gCur ? GRV.items.get(gCur) : null;
   if (!g) {
-    w.innerHTML = `<h2>Grievances</h2><p class="mute">Start from a template for a common violation, or a blank form. Drafts are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
-      <div class="grid2"><div><h3>New grievance</h3><div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div></div>
-      <div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div></div></div>
-      <div id="gdone">${gDoneHtml(list)}</div>${startersHtml()}`;
+    const tplHtml = `<div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div>`;
+    w.innerHTML = `<h2>Grievances</h2><p class="mute">Start a grievance from a starter, or from a basic template. Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
+      <div class="grid2"><div>${SH ? startersHtml() + `<details class="tpls"><summary>Basic templates (${TEMPLATES.length}), with deadlines and checklists</summary>${tplHtml}</details>` : `<h3>New grievance</h3>${tplHtml}${startersHtml()}`}</div>
+      <div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div></div></div>`;
     return;
   }
   const t = tplOf(g), dls = deadlines(g), pass = passagesFor(g);
@@ -722,15 +722,18 @@ function starterListHtml() {
   const list = q ? starters.filter(s => s.title.toLowerCase().includes(q) || (s.text || "").toLowerCase().includes(q)) : starters;
   if (!starters.length) return `<div class="empty">No starters yet. Upload your .docx grievance starters and they'll be kept on the server for everyone using it.</div>`;
   if (!list.length) return `<div class="empty">No starters match.</div>`;
-  return list.map(s => `<button class="gitem" data-st="${esc(s.id)}"><b>${esc(s.title)}</b><span class="mute small">${s.title.toLowerCase().includes(q) || !q ? "" : "text match"}</span><span class="mute small">${esc(s.name || "")}</span><span class="mute small">${new Date(s.updated || s.created).toLocaleDateString()}</span></button>`).join("");
+  return list.map(s => {
+    const note = [q && !s.title.toLowerCase().includes(q) ? "text match" : "", s.bundled ? "" : [s.name && s.name !== s.title + ".docx" ? s.name : "", "added " + new Date(s.created).toLocaleDateString()].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
+    return `<button class="gitem match" data-st="${esc(s.id)}"><b>${esc(s.title)}</b>${note ? `<span class="mute small">${esc(note)}</span>` : ""}</button>`;
+  }).join("");
 }
 function startersHtml() {
   if (!SH) return `<h3>Grievance starters</h3><p class="mute small">Uploading .docx grievance starters needs the self-hosted server or the desktop app.</p>`;
-  return `<div class="row" style="justify-content:space-between;align-items:baseline;margin-top:28px"><h3 style="margin:0">Grievance starters <span class="mute small" style="font-weight:400" id="stcount">${starterCount()}</span></h3>
-    <label class="btn pri">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label></div>
-    <p class="mute small">Choose as many as you like. The server reads each one and skips any whose title matches a starter it already has (same words in any order, ignoring case, punctuation and words like “grievance starter”, “copy” or “v2”), or whose text is identical. Starters are also searchable from Search.</p>
-    <input type="search" id="stq" placeholder="Filter starters" value="${esc(stQ)}" style="width:100%;margin-bottom:8px">
-    <div class="list" id="stlist">${starterListHtml()}</div>`;
+  return `<div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0">Grievance starters <span class="mute small" style="font-weight:400" id="stcount">${starterCount()}</span></h3>
+    <label class="btn">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label></div>
+    <p class="mute small">Open a starter to read it, start a grievance from it, download, rename or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped.</p>
+    <input type="search" id="stq" placeholder="Search starters (title or text)" value="${esc(stQ)}" style="width:100%;margin-bottom:8px">
+    <div class="list stlist" id="stlist">${starterListHtml()}</div>`;
 }
 const MATCH_TXT = { identical: "has the same text as", same: "has the same title as", similar: "has a title very like" };
 async function uploadStarter(file, mode = "new", id = "") {
@@ -778,13 +781,22 @@ async function uploadStarters(files) {
   }
 }
 function starterSections(text) { // split a starter into grievance fields where it has headings like "Issue:" or "Remedy"
-  const map = [[/^(statement of (the )?)?issues?( statement)?$/i, "issue"], [/^(statement of )?facts?$|^background$/i, "facts"], [/^(union('s)? )?(contentions?|arguments?|position)$/i, "contentions"], [/^(remedy|remedies|corrective action|remedy requested|requested remedy)( requested)?$/i, "remedy"]];
+  const map = [[/^(statement of (the )?)?issues?( statements?)?$/i, "issue"], [/^(union('s)? )?(statement of )?facts?( and contentions)?$|^background$/i, "facts"], [/^(union('s)? )?(contentions?|arguments?|position)$/i, "contentions"], [/^(remedy|remedies|corrective action|remedy requested|requested remedy)( requested)?$/i, "remedy"]];
+  // The end of the grievance part: an optional second block ("Add the following…") or an attached letter.
+  const STOP = /^(add the following\b|(steward'?s? )?signature\s*:|interview( (form|sheet|questions))?$|(national\s+)?national association of letter carriers(\s+request for [a-z ]+)?$|request for (information|steward time)$)/i;
   const out = {}; let curF = null, hits = 0;
-  for (const para of text.split(/\n\n/)) {
-    const m = para.match(/^([A-Za-z' ]{3,40}?)\s*[:.\-–—]?\s*(?:\n|$|:\s*(.*))/s);
+  for (const raw of text.split(/\n\n/)) {
+    // drop form references: "Remedy: (Block 19 of PS Form 8190)" reads as "Remedy:"
+    const para = raw.replace(/^•\s*/, "").replace(/^([A-Za-z' ]{3,40}?)\s*[:\-–—]?\s*\(\s*block\b[^)\n]*\)?\s*:?/i, "$1:");
+    if (hits && STOP.test(para.trim())) break;
+    // "Remedy:", "Issue: text", "Issue Statement (Block #15 on PS Form 8190):"
+    const m = para.match(/^([A-Za-z' ]{3,40}?)\s*(?:\([^)\n]{0,60}\))?\s*[:.\-–—]?\s*(?:\n|$|:\s*(.*))/s);
     const head = m && map.find(([re]) => re.test(m[1].trim()));
-    if (head) { curF = head[1]; hits++; out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + (m[2] != null ? m[2] : para.replace(/^[^\n]*\n?/, "")).trim(); continue; }
-    if (curF) out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + para;
+    if (head) {
+      if (out[head[1]]) break; // the same section again: a second, optional block starts here
+      curF = head[1]; hits++; out[curF] = (m[2] != null ? m[2] : para.replace(/^[^\n]*\n?/, "")).trim(); continue;
+    }
+    if (curF) out[curF] = (out[curF] ? out[curF] + "\n\n" : "") + raw;
   }
   for (const k in out) out[k] = out[k].trim();
   return hits ? out : { contentions: text };

@@ -14,4 +14,5 @@ const { version } = JSON.parse(fs.readFileSync(path.join(here, "package.json"), 
 fs.writeFileSync(path.join(out, "server", "package.json"), JSON.stringify({ type: "module", version }));
 const skip = [path.join("web", "editions"), path.join("web", "lib")];
 fs.cpSync(path.join(root, "web"), path.join(out, "web"), { recursive: true, filter: src => !skip.some(s => src.includes(s)) });
+fs.cpSync(path.join(root, "starters"), path.join(out, "starters"), { recursive: true }); // bundled grievance starters
 console.log("staged", out);

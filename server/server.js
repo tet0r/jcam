@@ -52,6 +52,7 @@ export async function startServer({
   host = process.env.HOST || "0.0.0.0",
   dataDir = process.env.JCAM_DATA || path.join(HERE, "..", "data"),
   webDir = process.env.JCAM_WEB || path.join(HERE, "..", "web"),
+  startersDir = process.env.JCAM_STARTERS || path.join(HERE, "..", "starters"), // .docx starters added on first start
   password = process.env.JCAM_PASSWORD || "",
   model = process.env.JCAM_MODEL || "claude-opus-5-5",
   allowedHosts = (process.env.JCAM_ALLOWED_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
@@ -113,6 +114,55 @@ export async function startServer({
     }
     return best;
   };
+
+  // ---- bundled grievance starters: added to the Grievances tab on first start ----
+  // Each file is added once. A starter that is deleted stays deleted; one that matches a starter
+  // already stored (same text or same title) is skipped. When a release ships a changed file, the
+  // copy is updated if it is still there, keeping any new title it was given.
+  const SEED = "config/bundledStarters";
+  const writeStarterBlob = async (buf, name) => {
+    const file = crypto.randomBytes(16).toString("hex");
+    await fsp.writeFile(path.join(blobDir, file), buf, { mode: 0o600 });
+    await fsp.writeFile(path.join(blobDir, file + ".json"), JSON.stringify({ contentType: DOCX_TYPE, name, size: buf.length, created: Date.now() }), { mode: 0o600 });
+    return file;
+  };
+  const dropBlob = async id => { if (blobId(id || "")) { await fsp.rm(path.join(blobDir, id), { force: true }); await fsp.rm(path.join(blobDir, id + ".json"), { force: true }); } };
+  const seedStarters = async () => {
+    let names;
+    try { names = (await fsp.readdir(startersDir)).filter(n => /\.docx$/i.test(n)).sort(); } catch { return; }
+    const seen = isObj(docs[SEED]) && isObj(docs[SEED].files) ? { ...docs[SEED].files } : {};
+    let added = 0, updated = 0, dirty = false;
+    for (const name of names) {
+      const buf = await fsp.readFile(path.join(startersDir, name));
+      const fh = sha(buf).toString("hex"), prev = isObj(seen[name]) ? seen[name] : null;
+      if (prev && prev.fh === fh) continue;
+      let parsed; try { parsed = readDocx(buf); } catch (e) { log(`bundled starter ${name}: ${e.message}`); continue; }
+      const text = parsed.paras.map(x => x.text).join("\n\n").slice(0, 400000);
+      if (!text.trim()) continue;
+      const hash = sha(text.replace(/\s+/g, " ").trim().toLowerCase()).toString("hex");
+      dirty = true;
+      if (prev) {
+        const key = "starters/" + prev.id, cur = docs[key];
+        if (isObj(cur) && cur.bundled === name) {
+          const file = await writeStarterBlob(buf, name);
+          docs[key] = { ...cur, hash, text, file, size: buf.length, updated: Date.now() };
+          await dropBlob(cur.file); updated++;
+        }
+        seen[name] = { ...prev, fh }; continue;
+      }
+      const title = name.replace(/\.docx$/i, "").replace(/\s+/g, " ").trim().slice(0, 200);
+      const dup = starterDup(title, hash, "");
+      if (dup && dup.match !== "similar") { seen[name] = { id: dup.existing.id, fh, skipped: dup.match }; continue; }
+      const id = crypto.randomBytes(8).toString("hex"), now = Date.now();
+      docs["starters/" + id] = { title, key: titleKey(title), hash, text, name, file: await writeStarterBlob(buf, name), size: buf.length, bundled: name, created: now, updated: now };
+      seen[name] = { id, fh }; added++;
+    }
+    if (!dirty) return;
+    docs[SEED] = { files: seen, updated: Date.now() };
+    await writeDb();
+    if (added || updated) log(`grievance starters: ${added} added, ${updated} updated from ${startersDir}`);
+  };
+  await seedStarters().catch(e => log("bundled starters failed", e.message));
 
   // ---- backups: automatic snapshots of the document store ----
   const backupDir = path.join(dataDir, "backups");

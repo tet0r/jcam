@@ -30,14 +30,16 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 a{color:var(--blue)}
-.top{position:sticky;top:0;z-index:20;background:var(--bar);color:var(--barink);display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;padding:10px max(2vw,12px) 0;align-items:center}
+.top{position:sticky;top:0;z-index:20;background:var(--bar);color:var(--barink);display:grid;grid-template-columns:minmax(0,1fr);gap:4px 16px;padding:10px max(2vw,12px) 0;align-items:center}
 .brand{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
 .brand b{font:600 20px/1.1 "Source Serif 4",Georgia,serif}
 .edbtn{background:rgba(255,255,255,.14);border:0;border-radius:999px;color:#fff;padding:3px 10px;font-size:13px}
-.sbox{display:flex;gap:8px;justify-self:end;width:min(520px,100%)}
-.sbox input{flex:1;border:0;border-radius:8px;padding:9px 12px;font-size:16px;background:#fff;color:#1a1f26;min-height:44px}
+/* tabs | search | empty: the search bar sits at the page centre, and moves right only when the tabs need the room */
+.navrow{display:grid;grid-template-columns:minmax(max-content,1fr) minmax(200px,480px) minmax(0,1fr);align-items:center;gap:8px 16px;min-width:0}
+.sbox{display:flex;gap:8px;margin-bottom:5px}
+.sbox input{flex:1;min-width:0;border:0;border-radius:8px;padding:7px 12px;font-size:16px;background:#fff;color:#1a1f26;min-height:40px}
 .menu{display:none;background:rgba(255,255,255,.14);border:0;border-radius:8px;color:#fff;min-width:44px;min-height:44px}
-.tabs{grid-column:1/-1;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+.tabs{min-width:0;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;align-self:end}
 .tabs a{flex:none;color:#dfe8f5;text-decoration:none;padding:9px 14px 11px;border-radius:8px 8px 0 0;font-size:15px;font-weight:500}
 .tabs a[aria-current=page]{background:var(--bg);color:var(--ink)}
 .shell{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:calc(100vh - 100px)}
@@ -151,7 +153,8 @@ pre.out{white-space:pre-wrap;font:14px/1.5 ui-monospace,Consolas,monospace;backg
 @media(max-width:900px){.shell{grid-template-columns:minmax(0,1fr)}
  #rail{position:fixed;left:0;top:0;bottom:0;height:100vh;width:min(330px,88vw);z-index:30;transform:translateX(-102%);transition:transform .2s;box-shadow:4px 0 24px rgba(0,0,0,.2)}
  body.drawer #rail{transform:none}.menu{display:inline-block}.ref{position:static;display:inline-block;margin-right:6px}
- .top{grid-template-columns:minmax(0,1fr)}.sbox{justify-self:stretch;width:100%}.bm{right:2px}}
+ .sbox input{min-height:44px}.bm{right:2px}}
+@media(max-width:1000px){.navrow{grid-template-columns:minmax(0,1fr)}.sbox{order:-1;margin:0}}
 @media(max-width:600px){.doc{font-size:16.5px}.blk.c{font-size:15px;padding:8px 10px}.tools{top:auto;bottom:-36px;right:0}}
 .notice{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:8px 16px;background:var(--box);border-bottom:1px solid var(--boxline);font:14px/1.4 Inter,system-ui,sans-serif}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chips .btn[aria-pressed=true]{background:var(--ink, #1d4e89);color:var(--bg, #fff);border-color:transparent}
@@ -163,10 +166,12 @@ a.cite{text-decoration:underline dotted}
 <body>
 <header class="top">
   <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>JCAM Reader</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button></div>
-  <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
+  <div class="navrow">
   <nav class="tabs" id="tabs">
-    <a href="#read" data-v="read">Read</a><a href="#search" data-v="search">Search</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
+    <a href="#read" data-v="read">Read</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
   </nav>
+  <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
+  </div>
 </header>
 <div class="shell">
   <aside id="rail" aria-label="Contents"><div class="railf"><select id="book" aria-label="Book to read"></select></div><div class="railf"><input id="railq" placeholder="Filter articles" aria-label="Filter articles"></div><nav id="chlist"></nav></aside>

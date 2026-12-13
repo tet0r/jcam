@@ -52,7 +52,7 @@ The app shows a notice when a new version is out.
 - **Read**: every article, with contract language set apart from the explanation. References like "Article 15.2" are links.
 - **Search**: search for words or "exact phrases", or jump straight to `8.5.G` or `p. 8-4`.
 - **Grievances**:
-  - 88 NALC grievance starters are included (Word files in [starters/](starters)). Open one to read it, or start a grievance with its issue, facts, contentions and remedy filled in. You can rename, download or delete them, and upload your own.
+  - 88 NALC grievance starters are included (Word files in [starters/](starters)). Open one to read it, or start a grievance with its issue, facts, contentions and remedy filled in. You can download or delete them, and upload your own.
   - 14 basic templates, each with Article 15 deadlines, a facts checklist and an information-request letter.
   - Download the finished write-up as .docx or .txt.
   - Completed grievances are kept in their own list.

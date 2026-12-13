@@ -384,20 +384,11 @@ export async function startServer({
         persist(); changed("starters/" + id);
         return send(res, 200, { ok: true, id, title, replaced: !!prev });
       }
-      const sm = p.match(/^\/api\/starters\/([a-f0-9]{16})(\/title)?$/);
+      const sm = p.match(/^\/api\/starters\/([a-f0-9]{16})$/);
       if (sm) {
         const key = "starters/" + sm[1], cur = docs[key];
         if (!cur) return send(res, 404, { code: "not_found" });
-        if (sm[2] && req.method === "POST") {
-          const b = await readJson(req);
-          const title = isObj(b) && typeof b.title === "string" ? b.title.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) : "";
-          if (!title) return send(res, 400, { code: "invalid_argument", message: "Give it a title." });
-          const dup = starterDup(title, "", sm[1]);
-          if (dup && !(b.force && dup.match === "similar")) return send(res, 409, { code: "duplicate", title, ...dup });
-          docs[key] = { ...cur, title, key: titleKey(title), updated: Date.now() }; persist(); changed(key);
-          return send(res, 200, { ok: true });
-        }
-        if (!sm[2] && req.method === "DELETE") {
+        if (req.method === "DELETE") {
           delete docs[key]; persist(); changed(key);
           if (blobId(cur.file || "")) { await fsp.rm(path.join(blobDir, cur.file), { force: true }); await fsp.rm(path.join(blobDir, cur.file + ".json"), { force: true }); }
           return send(res, 200, { ok: true });

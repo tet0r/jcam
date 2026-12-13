@@ -777,7 +777,7 @@ function startersHtml() {
   if (!SH) return `<h3>Grievance starters</h3><p class="mute small">Uploading .docx grievance starters needs the self-hosted server or the desktop app.</p>`;
   return `<div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0">Grievance starters <span class="mute small" style="font-weight:400" id="stcount">${starterCount()}</span></h3>
     <label class="btn">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label></div>
-    <p class="mute small">Open a starter to read it, start a grievance from it, download, rename or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped.</p>
+    <p class="mute small">Open a starter to read it, start a grievance from it, download or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped.</p>
     <input type="search" id="stq" placeholder="Search starters (title or text)" value="${esc(stQ)}" style="width:100%;margin-bottom:8px">
     <div class="list stlist" id="stlist">${starterListHtml()}</div>`;
 }
@@ -858,10 +858,9 @@ function openStarter(id) {
   const s = starters.find(x => x.id === id); if (!s) { toast("That starter is gone"); return; }
   modal(`<h3 style="margin-bottom:4px">${esc(s.title)}</h3><p class="mute small" style="margin-top:0">${esc(s.name || "")} · added ${new Date(s.created).toLocaleDateString()}${s.updated && s.updated !== s.created ? ` · updated ${new Date(s.updated).toLocaleDateString()}` : ""}</p>
     <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:15px/1.5 'Source Serif 4',Georgia,serif;border:1px solid var(--line);border-radius:8px;padding:12px">${esc(s.text || "")}</div>
-    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}<button class="btn" data-ren>Rename</button><button class="btn" data-del>Delete from server</button><button class="btn" data-close>Close</button></div>`, c => {
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}<button class="btn" data-del>Delete from server</button><button class="btn" data-close>Close</button></div>`, c => {
     c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); openGrievance(g.id); toast("Draft started from the starter"); };
     c.querySelector("[data-cp]").onclick = () => copy(s.text || "");
-    c.querySelector("[data-ren]").onclick = () => renameStarter(s);
     c.querySelector("[data-del]").onclick = () => modal(`<h3>Delete “${esc(s.title)}” from the server?</h3><p>This removes the starter and its stored .docx for everyone using this server. Drafts already started from it are kept. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = async () => {
       const r = await shFetch("api/starters/" + encodeURIComponent(s.id), { method: "DELETE" }).catch(() => null);
       if (!r || !r.ok) { toast("Couldn't delete it"); return; }
@@ -869,20 +868,6 @@ function openStarter(id) {
     });
   });
 }
-function renameStarter(s) {
-  modal(`<h3>Rename starter</h3><input type="text" id="stt" value="${esc(s.title)}" style="width:100%" autofocus><p class="small" id="stmsg"></p><div class="row"><button class="btn pri" data-ok>Save</button><button class="btn" data-close>Cancel</button></div>`, c => {
-    let force = false;
-    c.querySelector("[data-ok]").onclick = async () => {
-      const title = c.querySelector("#stt").value.trim(); if (!title) return;
-      const r = await shFetch(`api/starters/${encodeURIComponent(s.id)}/title`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, force }) }).catch(() => null);
-      const j = r ? await r.json().catch(() => ({})) : {};
-      if (r && r.status === 409) { c.querySelector("#stmsg").innerHTML = `That ${MATCH_TXT[j.match].replace("has the same text as", "matches")} “${esc(j.existing.title)}”.${j.match === "similar" ? " Press Save again to keep it anyway." : " Pick a different title."}`; force = j.match === "similar"; return; }
-      if (!r || !r.ok) { c.querySelector("#stmsg").textContent = j.message || "Couldn't rename it."; return; }
-      s.title = title; closeModal(); toast("Renamed");
-    };
-  });
-}
-
 function passagesForAi(q, n = 8) {
   return searchAll(q, {}, n + 4).filter(({ d }) => d.src !== "s" && (d.src !== "j" || ED.chapters[d.ci].kind !== "index")).slice(0, n).map(({ d }) => {
     if (d.src === "l") return { source: "Local MOU: " + d.title, page: d.pi + 1, text: d.t.slice(0, 900) };

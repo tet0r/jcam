@@ -250,7 +250,21 @@ export async function startServer({
   const readJson = async (req, limit = LIMITS.json) => { const buf = await readBody(req, limit); try { return JSON.parse(buf.toString() || "null"); } catch { throw httpError(400, "Invalid JSON"); } };
 
   // Sliding-window rate limiter.
-  const limiter = (max, windowMs) => { const hits = new Map(); return key => { const now = Date.now(), arr = (hits.get(key) || []).filter(t => now - t < windowMs); if (arr.length >= max) { hits.set(key, arr); return false; } arr.push(now); hits.set(key, arr); if (hits.size > 5000) hits.clear(); return true; }; };
+  // take(key) records a hit and says whether it was allowed; take.blocked(key) only looks.
+  const limiter = (max, windowMs) => {
+    const hits = new Map();
+    const recent = (key, now) => (hits.get(key) || []).filter(t => now - t < windowMs);
+    const take = key => {
+      const now = Date.now(), arr = recent(key, now);
+      if (arr.length >= max) { hits.set(key, arr); return false; }
+      arr.push(now); hits.set(key, arr);
+      if (hits.size > 5000) { for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] >= windowMs) hits.delete(k); } // forget only expired addresses
+      if (hits.size > 50000) hits.clear();
+      return true;
+    };
+    take.blocked = key => recent(key, Date.now()).length >= max;
+    return take;
+  };
   const authFail = limiter(20, 15 * 60 * 1000);   // wrong passwords per address
   const claudeRate = limiter(120, 10 * 60 * 1000); // Claude calls per address
   const ipOf = req => req.socket.remoteAddress || "?";
@@ -262,11 +276,22 @@ export async function startServer({
     const ip = ipOf(req);
     const [scheme, b64] = String(req.headers.authorization || "").split(" ");
     const pass = scheme === "Basic" && b64 ? Buffer.from(b64, "base64").toString().split(":").slice(1).join(":") : null;
-    if (pass !== null && safeEqual(pass, password)) return "";
-    if (pass !== null && !authFail(ip)) return "locked";
+    if (pass === null) return "password";
+    if (authFail.blocked(ip)) return "locked"; // once locked, no password is checked until the window passes
+    if (safeEqual(pass, password)) return "";
+    authFail(ip);
     return "password";
   };
-  const hostOk = req => !allowedHosts.length || allowedHosts.includes(String(req.headers.host || "").toLowerCase());
+  // Without a password or a host list, answer only to names a web page can't take over by DNS rebinding:
+  // IP addresses, localhost, single-word names (nas, jcam) and local names (.local, .lan, .home.arpa …).
+  const localHost = h => {
+    h = String(h || "").toLowerCase();
+    if (h.startsWith("[")) return /^\[[0-9a-f:.]+\](:\d{1,5})?$/.test(h);
+    h = h.replace(/:\d{1,5}$/, "");
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
+    return /^[a-z0-9-]+$/.test(h) || /^[a-z0-9.-]+\.(localhost|local|lan|home|home\.arpa|internal|intranet|corp|private)$/.test(h);
+  };
+  const hostOk = req => allowedHosts.length ? allowedHosts.includes(String(req.headers.host || "").toLowerCase()) : (password || token ? true : localHost(req.headers.host));
   // Every API call from the page carries X-JCAM: 1. Browsers won't send that header cross-site
   // without a CORS preflight, which this server never approves, so other sites can't drive the API.
   const sameOrigin = req => {
@@ -277,7 +302,7 @@ export async function startServer({
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(BASE_HEADERS)) res.setHeader(k, v);
     try {
-      if (!hostOk(req)) return send(res, 421, "Unknown host", "text/plain");
+      if (!hostOk(req)) return send(res, 421, allowedHosts.length ? "Unknown host" : "This server has no password, so it only answers to local addresses. Set JCAM_PASSWORD, or list this name in JCAM_ALLOWED_HOSTS.", "text/plain");
       const auth = checkAuth(req);
       if (auth === "token") return send(res, 403, "Forbidden", "text/plain");
       if (auth === "locked") return send(res, 429, "Too many wrong passwords. Try again in 15 minutes.", "text/plain");

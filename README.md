@@ -85,7 +85,7 @@ Then run `docker compose up -d` again. It is better still to put it behind a rev
 | `PORT` | `8080` | |
 | `JCAM_DATA` | `/data` | Where everything is stored |
 | `JCAM_PASSWORD` | – | If set, the browser asks for it (any username). Wrong guesses are rate-limited. |
-| `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. |
+| `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. Without a password the server answers only to IP addresses and local names unless the name is listed here. |
 | `ANTHROPIC_API_KEY` | – | Turns on AI features. You can also paste a key in Settings, or sign in with `ant auth login` on the host. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
 | `JCAM_RESOURCES` | on | `off` hides the resources index and stops its daily fetch |

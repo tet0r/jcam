@@ -10,8 +10,8 @@ Please report security issues privately through GitHub: **Security → Report a 
 
 **Self-hosted server (Docker)**
 - `docker-compose.yml` publishes the port on 127.0.0.1 only. Before you open it to other devices, set `JCAM_PASSWORD` and, ideally, put it behind a reverse proxy with HTTPS. The server logs a warning if it can be reached from other machines without a password.
-- Wrong passwords are limited to 20 per address every 15 minutes.
-- `JCAM_ALLOWED_HOSTS` restricts the host names the server answers to, which blocks DNS-rebinding attacks.
+- Wrong passwords are limited to 20 per address every 15 minutes. After that, no password from that address is checked until the 15 minutes pass. (Behind a reverse proxy every visitor shares the proxy's address, so repeated wrong guesses lock everyone out for that time.)
+- `JCAM_ALLOWED_HOSTS` restricts the host names the server answers to, which blocks DNS-rebinding attacks. Without a password or a host list, the server answers only to IP addresses, `localhost`, single-word names and local names such as `.local` or `.lan`, so a web page can't reach it through a domain it controls.
 - Every API call must carry an `X-JCAM` header and come from the same origin, so other websites can't drive the API from your browser.
 - Strict security headers are sent: Content-Security-Policy, frame blocking, no referrer, nosniff, and others.
 - Uploaded files are served so they can never run script in the app (sandboxed or script-free, with nosniff). Unknown file types are served as downloads only.

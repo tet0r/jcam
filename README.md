@@ -56,7 +56,7 @@ The app shows a notice when a new version is out.
   - 14 basic templates, each with Article 15 deadlines, a facts checklist and an information-request letter.
   - Download the finished write-up as .docx or .txt.
   - Completed grievances are kept in their own list.
-- **Manuals and local MOUs**: add the ELM, M-39 and M-41, or import your LMOU from a PDF or photos. LMOUs are laid out by item, with a contents list.
+- **Manuals and local MOUs**: add the ELM, M-39 and M-41, or upload your LMOU PDFs. Each one is shown just as it is, and any selectable text shows up in Search.
 - **Forms**: blank PS forms (1571, 1767, 3189, 3971, 3996, 4056) and a TACS hours-code list are included. Upload the other PDF and Word forms you use often (RFIs, steward time requests) and sort them into categories. PDFs open in the browser; Word files download.
 - **Resources**: a searchable index of steward material from [From A to Arbitration](https://fromatoarbitration.com/).
 - **Backups**: download everything as one file and restore it anywhere. Daily automatic snapshots.
@@ -65,7 +65,7 @@ The app shows a notice when a new version is out.
 
 ## AI drafting (optional)
 
-Everything above works without AI. With an Anthropic API key, Claude can draft a grievance's issue, contentions and remedy from your notes, and transcribe LMOU photos. To turn it on, paste a key in **Settings → Drafting with Claude**. On Docker, you can set `ANTHROPIC_API_KEY` instead. Your grievance notes are sent to the Anthropic API only when you press a Claude button.
+Everything above works without AI. With an Anthropic API key, Claude can draft a grievance's issue, contentions and remedy from your notes, and read LMOU photos so they show up in Search. To turn it on, paste a key in **Settings → Drafting with Claude**. On Docker, you can set `ANTHROPIC_API_KEY` instead. Your grievance notes are sent to the Anthropic API only when you press a Claude button.
 
 ## More details
 

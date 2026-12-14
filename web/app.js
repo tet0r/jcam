@@ -1114,26 +1114,79 @@ function renderLmou() {
   const canAdd = S.canEdit !== false;
   if (!L) {
     w.innerHTML = `<h2>Local Memorandums of Understanding</h2>
-    <p class="mute" style="max-width:62ch">Add your branch's LMOU from a PDF or from photos of the pages. Text PDFs are read directly; scanned pages and photos are transcribed by Claude for you to check. Once saved, LMOU text shows up in Search and can be cited in grievances.</p>
-    ${canAdd ? `<p><button class="btn pri" data-a="new">Add an LMOU</button></p>` : ""}
-    <div class="list">${lmous.map(x => `<button class="gitem" data-l="${esc(x.id)}"><b>${esc(x.title)}</b><span class="mute small">${(lmouPages[x.id] || []).length} pages</span><span class="mute small">${esc([x.office, x.effective].filter(Boolean).join(" · "))}</span></button>`).join("") || `<div class="empty">No local MOUs yet. When you have yours, add the PDF or photos here.</div>`}</div>`;
+    <p class="mute" style="max-width:62ch">Upload your branch's LMOU PDFs. Each one is kept and shown just as it is. If a PDF has selectable text, that text also shows up in Search.</p>
+    ${canAdd ? `<p class="row"><button class="btn pri" data-a="upload" ${lUploading ? "disabled" : ""}>Upload PDFs</button><input type="file" id="lfiles" multiple accept="application/pdf,image/jpeg,image/png,image/webp" hidden><span id="lprog" class="small mute" aria-live="polite"></span></p>` : ""}
+    <div class="list">${lmous.map(x => `<button class="gitem" data-l="${esc(x.id)}"><b>${esc(x.title)}</b><span class="mute small">${(n => n + (n === 1 ? " page" : " pages"))((lmouPages[x.id] || []).length)}</span><span class="mute small">${esc([x.office, x.effective].filter(Boolean).join(" · "))}</span></button>`).join("") || `<div class="empty">No local MOUs yet. Upload your PDFs here.</div>`}</div>`;
     return;
   }
-  const pages = lmouPages[L.id] || [];
-  w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button>${canAdd ? `<div class="row"><button class="btn sm" data-a="edit">Edit text</button><button class="btn sm" data-a="ldel">Delete</button></div>` : ""}</div>
-    <article class="doc"><div class="eyebrow">Local MOU${L.office ? " · " + esc(L.office) : ""}${L.effective ? " · " + esc(L.effective) : ""}</div><h1>${esc(L.title)}</h1>
-    ${(L.files || []).length ? `<p class="small" style="font-family:Inter,sans-serif">Originals: ${L.files.map(f => `<a href="/_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
-    ${lmouBody(L)}</article>`;
+  const shown = lmouFiles(L), hasText = (lmouPages[L.id] || []).some(t => (t || "").trim());
+  const asFile = shown.length && lView !== "text";
+  const tog = shown.length && hasText ? `<button class="btn sm" data-a="lview" aria-pressed="${lView === "text"}">${asFile ? "Show as text" : "Show the PDF"}</button>` : "";
+  w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button><div class="row">${tog}${canAdd ? `<button class="btn sm" data-a="edit">${shown.length ? "Rename" : "Edit text"}</button><button class="btn sm" data-a="ldel">Delete</button>` : ""}</div></div>
+    <article class="doc${asFile ? " lmfile" : ""}"><div class="eyebrow">Local MOU${L.office ? " · " + esc(L.office) : ""}${L.effective ? " · " + esc(L.effective) : ""}</div><h1>${esc(L.title)}</h1>
+    ${(L.files || []).length ? `<p class="small" style="font-family:Inter,sans-serif">Original${L.files.length > 1 ? "s" : ""}: ${L.files.map(f => f.local ? esc(f.name) : `<a href="_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
+    ${asFile ? `<div id="lmpdf" class="lmpdf" aria-label="${esc(L.title)}, as the original pages"><p class="mute small">Opening…</p></div>` : lmouBody(L)}</article>`;
+  lmouShow = asFile ? showLmouFiles(L, $("#lmpdf")) : Promise.resolve();
+}
+// An LMOU added from PDFs (or photos) is shown as those files, page by page. Their text,
+// where the PDF has a text layer, is kept only so the LMOU turns up in Search.
+let lView = "file", lmouShow = Promise.resolve();
+const lmouDocs$ = new Map(); // file id → pdf.js document, for the LMOU on screen
+const isPdfFile = f => /\.pdf$/i.test(f.name || "") || f.type === "application/pdf";
+const isImgFile = f => /^image\//.test(f.type || "") || /\.(jpe?g|png|webp)$/i.test(f.name || "");
+function lmouFiles(L) { return (L.files || []).filter(f => isPdfFile(f) || isImgFile(f)); }
+async function lmouFileBlob(f) {
+  if (f.local) return idb.get("lmf-" + f.id);
+  const r = await fetch("_blob/" + encodeURIComponent(f.id)); if (!r.ok) throw new Error(r.status);
+  return r.blob();
+}
+async function showLmouFiles(L, box) {
+  const tok = String(Math.random()); box.dataset.tok = tok;
+  const live = () => box.isConnected && box.dataset.tok === tok;
+  for (const k of [...lmouDocs$.keys()]) if (!lmouFiles(L).some(f => f.id === k)) { lmouDocs$.get(k).then(d => d && d.loadingTask && d.loadingTask.destroy()).catch(() => { }); lmouDocs$.delete(k); }
+  const obs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.target._draw) { const d = e.target._draw; e.target._draw = null; obs.unobserve(e.target); d().catch(() => { e.target.insertAdjacentHTML("beforeend", `<p class="mute small">Couldn't draw this page.</p>`); }); } }), { rootMargin: "1200px 0px" });
+  const out = []; let k = 0;
+  const page = (ratio, label) => { const el = document.createElement("div"); el.className = "lmpg"; el.id = "lp-" + k; el.style.aspectRatio = ratio; el.setAttribute("role", "img"); el.setAttribute("aria-label", label); el.innerHTML = `<span class="lmpn" aria-hidden="true">Page ${k + 1}</span>`; k++; out.push(el); return el; };
+  for (const f of lmouFiles(L)) {
+    try {
+      if (isPdfFile(f)) {
+        if (!lmouDocs$.has(f.id)) lmouDocs$.set(f.id, lmouFileBlob(f).then(async b => { if (!b) throw new Error("missing"); const pdfjs = await getPdfjs(); return pdfjs.getDocument({ data: new Uint8Array(await b.arrayBuffer()) }).promise; }));
+        let doc; try { doc = await lmouDocs$.get(f.id); } catch (e) { lmouDocs$.delete(f.id); throw e; }
+        if (!live()) return;
+        const v1 = (await doc.getPage(1)).getViewport({ scale: 1 });
+        for (let i = 1; i <= doc.numPages; i++) {
+          const el = page(`${v1.width} / ${v1.height}`, `${f.name}, page ${i} of ${doc.numPages}`);
+          el._draw = async () => {
+            const pg = await doc.getPage(i), base = pg.getViewport({ scale: 1 });
+            const vp = pg.getViewport({ scale: Math.min(3, Math.max(1, (el.clientWidth || 700) * (window.devicePixelRatio || 1) / base.width)) });
+            const cv = document.createElement("canvas"); cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+            await pg.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+            el.style.aspectRatio = `${base.width} / ${base.height}`; el.append(cv);
+          };
+        }
+      } else {
+        const b = await lmouFileBlob(f); if (!b) throw new Error("missing");
+        if (!live()) return;
+        const el = page("8.5 / 11", f.name), img = new Image();
+        img.alt = ""; img.decoding = "async"; img.onload = () => { el.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`; };
+        img.src = URL.createObjectURL(b); el.append(img);
+      }
+    } catch (e) {
+      if (!live()) return;
+      const p = document.createElement("p"); p.className = "mute small"; p.textContent = `Couldn't open ${f.name}.`; out.push(p);
+    }
+  }
+  if (!live()) return;
+  box.replaceChildren(...out);
+  out.forEach(el => el._draw && obs.observe(el));
 }
 function renderLmouDraft() {
   const d = lDraft, w = $("#lwrap");
   w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="cancel">← Cancel</button></div>
-  <h2>${d.id ? "Edit" : "Add a"} local MOU</h2>
-  <div class="form" style="max-width:760px"><label>Title<input type="text" data-d="title" value="${esc(d.title)}" placeholder="e.g. Branch LMOU 2025–2028"></label><label>Installation / office<input type="text" data-d="office" value="${esc(d.office)}"></label><label>Effective dates<input type="text" data-d="effective" value="${esc(d.effective)}"></label></div>
-  ${d.id ? "" : `<div class="card" style="margin:16px 0;max-width:760px"><b>Files</b><p class="small mute">PDF, JPEG or PNG; several at once is fine. Files are added in file-name order (page2 before page10); use ↑ and ↓ to fix the order. Text that runs from one sheet onto the next is joined back together, and "Item 1", "Item 2"… headings become a contents list.${S.sample ? "" : " Photos need Claude to transcribe them — open this page from Claude, or paste the text by hand below."}</p>
-    <input type="file" id="lfiles" multiple accept="application/pdf,image/jpeg,image/png,image/webp"><div id="lprog" class="small mute" style="margin-top:8px"></div></div>`}
+  <h2>${d.fileMode ? "Rename" : "Edit"} local MOU</h2>
+  <div class="form" style="max-width:760px"><label>Title<input type="text" data-d="title" value="${esc(d.title)}"></label>${d.fileMode ? "" : `<label>Installation / office<input type="text" data-d="office" value="${esc(d.office)}"></label><label>Effective dates<input type="text" data-d="effective" value="${esc(d.effective)}"></label>`}</div>
   <div id="lpages">${pageFields()}</div>
-  <div class="row" style="margin:12px 0"><button class="btn" data-a="addpage">Add a blank page</button><button class="btn pri" data-a="lsave" ${d.busy ? "disabled" : ""}>Save LMOU</button></div>`;
+  <div class="row" style="margin:12px 0">${d.fileMode ? "" : `<button class="btn" data-a="addpage">Add a blank page</button>`}<button class="btn pri" data-a="lsave" ${d.busy ? "disabled" : ""}>Save</button></div>`;
 }
 async function getPdfjs() {
   if (!getPdfjs.p) getPdfjs.p = import("./lib/pdf.min.js").then(m => { m.GlobalWorkerOptions.workerSrc = new URL("lib/pdf.worker.min.js", document.baseURI).href; return m; });
@@ -1151,77 +1204,92 @@ async function transcribe(blob) {
   const r = await S.sample("Transcribe all the text on this page of a Local Memorandum of Understanding between a Postal Service installation and a letter carrier union branch. Keep item numbers, headings and line breaks between paragraphs (a blank line between paragraphs). Output only the transcribed text. Write [illegible] for words you cannot read.", { images: [blob] });
   return { text: (r.text || "").trim(), how: "transcribed by Claude — check it against the original" };
 }
-async function processFiles(files) {
-  const d = lDraft, prog = $("#lprog");
-  d.files = [...files].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" }));
-  for (const f of d.files) {
-    if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
-      const pdfjs = await getPdfjs();
-      const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
-      for (let i = 1; i <= doc.numPages; i++) {
-        prog.textContent = `${f.name}: page ${i} of ${doc.numPages}`;
-        const pg = await doc.getPage(i), tc = await pg.getTextContent();
-        let text = ""; for (const it of tc.items) text += it.str + (it.hasEOL ? "\n" : "");
-        text = text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-        if (text.replace(/\s/g, "").length > 60) d.pages.push({ text, how: `${f.name} p.${i} — text layer` });
-        else {
-          const vp = pg.getViewport({ scale: 2 }), cv = document.createElement("canvas"); cv.width = vp.width; cv.height = vp.height;
-          await pg.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
-          prog.textContent = `${f.name}: transcribing scanned page ${i}…`;
-          try { const r = await transcribe(await toJpeg(cv)); d.pages.push({ text: r.text, how: `${f.name} p.${i} — ${r.how}` }); }
-          catch (e) { d.pages.push({ text: "", how: `${f.name} p.${i} — transcription failed; paste the text` }); }
-        }
-        renderLmouPagesOnly();
-      }
-    } else if (/^image\//.test(f.type)) {
-      prog.textContent = `Transcribing ${f.name}…`;
-      try { const r = await transcribe(await toJpeg(f)); d.pages.push({ text: r.text, how: `${f.name} — ${r.how}` }); }
-      catch (e) { d.pages.push({ text: "", how: `${f.name} — transcription failed; paste the text` }); }
-      renderLmouPagesOnly();
+// Each PDF (or photo) uploaded here is saved as its own LMOU and shown just as it is. Its text
+// (a PDF's text layer; photos only when Claude is there to read them) is kept behind the scenes so Search can find it.
+async function fileText(f, say) {
+  if (isPdfFile(f)) {
+    const pdfjs = await getPdfjs(), out = [];
+    const task = pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }), doc = await task.promise;
+    for (let i = 1; i <= doc.numPages; i++) {
+      say(`${f.name}: page ${i} of ${doc.numPages}`);
+      const tc = await (await doc.getPage(i)).getTextContent();
+      let text = ""; for (const it of tc.items) text += it.str + (it.hasEOL ? "\n" : "");
+      out.push(text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
     }
+    task.destroy(); return out;
   }
-  prog.textContent = `Done: ${d.pages.length} page(s). Check the text, then Save.`;
+  let text = "";
+  if (S.sample && S.sampleImages) { say(`Reading ${f.name}…`); try { text = (await transcribe(await toJpeg(f))).text; } catch (e) { } }
+  return [text];
+}
+let lUploading = false;
+async function uploadLmous(files) {
+  const list = [...files].filter(f => isPdfFile(f) || isImgFile(f)).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" }));
+  const say = t => { const el = $("#lprog"); if (el) el.textContent = t; };
+  if (!list.length) { say("Pick a PDF file."); return; }
+  lUploading = true; let done = 0; const ub = $('[data-a="upload"]'); if (ub) ub.disabled = true;
+  try {
+    for (const f of list) {
+      let texts; try { texts = await fileText(f, say); } catch (e) { toast(`Couldn't read ${f.name}`); continue; }
+      say(`Saving ${f.name}…`);
+      const title = f.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_]+/g, " ").trim() || f.name;
+      if (await storeLmou({ title, office: "", effective: "", files: [f], counts: [texts.length], pages: texts.map(text => ({ text })) })) done++;
+    }
+  } finally { lUploading = false; }
+  say(""); if (view === "lmou" && !lCur && !lDraft) renderLmou();
+  if (done) toast(done === 1 ? "LMOU uploaded" : `${done} LMOUs uploaded`);
 }
 function pageFields() {
+  if (lDraft.fileMode) return "";
   const n = lDraft.pages.length;
   return lDraft.pages.map((p, i) => `<div class="fld lpf"><div class="lph"><span>Page ${i + 1} <span class="mute small" style="font-weight:400">${esc(p.how || "")}</span></span><span class="row"><button class="btn sm" type="button" data-a="pup" data-i="${i}" ${i ? "" : "disabled"} aria-label="Move page ${i + 1} up">↑</button><button class="btn sm" type="button" data-a="pdown" data-i="${i}" ${i < n - 1 ? "" : "disabled"} aria-label="Move page ${i + 1} down">↓</button><button class="btn sm" type="button" data-a="pdel" data-i="${i}" aria-label="Remove page ${i + 1}">Remove</button></span></div><textarea data-p="${i}" rows="10" aria-label="Page ${i + 1} text">${esc(p.text)}</textarea></div>`).join("");
 }
 function renderLmouPagesOnly() { const box = $("#lpages"); if (box) box.innerHTML = pageFields(); }
-async function saveLmou() {
-  const d = lDraft;
-  if (!d.title.trim()) { toast("Give it a title"); return; }
-  d.busy = true; const btn = $('[data-a="lsave"]'); if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+// Saves an LMOU (new or edited); returns its id, or "" when it couldn't be saved.
+async function storeLmou(d) {
   const id = d.id || uid();
   const prev = lmous.find(x => x.id === id);
   const meta = { title: d.title.trim(), office: d.office.trim(), effective: d.effective.trim(), files: prev ? prev.files || [] : [], pages: d.pages.length, updated: Date.now(), created: prev ? prev.created : Date.now() };
   const texts = d.pages.map(p => p.text);
   try {
+    const fileMeta = (f, i, id, local) => ({ id, name: f.name, type: f.type || (isPdfFile(f) ? "application/pdf" : ""), n: (d.counts || [])[i] || 1, ...(local ? { local: true } : {}) });
+    if (d.files && !(S.db && S.assets)) for (const [i, f] of d.files.entries()) { const fid = uid(); await idb.put("lmf-" + fid, f); meta.files.push(fileMeta(f, i, fid, true)); }
     if (S.db) {
-      if (S.assets && d.files) for (const f of d.files) { try { const a = await S.assets.upload(f); meta.files.push({ id: a.id, name: f.name }); } catch (e) { toast("Couldn't store original " + f.name); } }
+      if (S.assets && d.files) for (const [i, f] of d.files.entries()) { try { const a = await S.assets.upload(f); meta.files.push(fileMeta(f, i, a.id)); } catch (e) { toast("Couldn't store " + f.name); return ""; } }
       for (let i = 0; i < texts.length; i++) await S.db.doc(`lmous/${id}/pages/${String(i).padStart(4, "0")}`).set({ n: i, text: texts[i] });
       const oldN = prev ? prev.pages : 0; for (let i = texts.length; i < oldN; i++) await S.db.doc(`lmous/${id}/pages/${String(i).padStart(4, "0")}`).delete();
       await S.db.doc("lmous/" + id).set(meta);
     }
-    lmous = lmous.filter(x => x.id !== id).concat([{ id, ...meta }]); lmouPages[id] = texts;
+    lmous = lmous.filter(x => x.id !== id).concat([{ id, ...meta }]).sort((a, b) => (a.title || "").localeCompare(b.title || "")); lmouPages[id] = texts;
     if (!S.db) lmouLocalSave();
-    rebuildLmouDocs(); lDraft = null; lCur = id; renderLmou(); toast(S.db ? "LMOU saved" : "LMOU saved on this device");
-  } catch (e) { d.busy = false; toast(e && e.code === "quota_exceeded" ? "Storage is full" : "Couldn't save — you may need editor access"); if (btn) { btn.disabled = false; btn.textContent = "Save LMOU"; } }
+    rebuildLmouDocs(); return id;
+  } catch (e) { toast(e && e.code === "quota_exceeded" ? "Storage is full" : "Couldn't save — you may need editor access"); return ""; }
+}
+async function saveLmou() {
+  const d = lDraft;
+  if (!d.title.trim()) { toast("Give it a title"); return; }
+  d.busy = true; const btn = $('[data-a="lsave"]'); if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+  const id = await storeLmou(d);
+  if (id) { lDraft = null; lCur = id; renderLmou(); toast(S.db ? "LMOU saved" : "LMOU saved on this device"); }
+  else { d.busy = false; if (btn) { btn.disabled = false; btn.textContent = "Save"; } }
 }
 $("#lwrap").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.l) { lCur = b.dataset.l; renderLmou(); return; }
+  if (b.dataset.l) { lCur = b.dataset.l; lView = "file"; renderLmou(); return; }
   const a = b.dataset.a;
-  if (a === "new") { lDraft = { title: "", office: "", effective: "", pages: [] }; renderLmou(); }
   if (a === "list") { lCur = null; renderLmou(); }
+  if (a === "upload") { const i = $("#lfiles"); if (i) i.click(); }
+  if (a === "lview") { lView = lView === "text" ? "file" : "text"; renderLmou(); }
   if (a === "cancel") { lDraft = null; renderLmou(); }
   if (a === "addpage") { lDraft.pages.push({ text: "", how: "typed" }); renderLmouPagesOnly(); }
   if (a === "lsave") saveLmou();
   if (a === "pup" || a === "pdown") { const i = +b.dataset.i, j = a === "pup" ? i - 1 : i + 1, P = lDraft.pages; if (j < 0 || j >= P.length) return; [P[i], P[j]] = [P[j], P[i]]; renderLmouPagesOnly(); const nb = $(`#lpages [data-a="${a}"][data-i="${j}"]`); if (nb && !nb.disabled) nb.focus(); }
   if (a === "pdel") { const i = +b.dataset.i; if (lDraft.pages[i].text.trim() && !confirm(`Remove page ${i + 1} and its text?`)) return; lDraft.pages.splice(i, 1); renderLmouPagesOnly(); }
-  if (a === "edit") { const L = lmous.find(x => x.id === lCur); lDraft = { id: L.id, title: L.title, office: L.office || "", effective: L.effective || "", pages: (lmouPages[L.id] || []).map(t => ({ text: t, how: "" })) }; renderLmou(); }
+  if (a === "edit") { const L = lmous.find(x => x.id === lCur); lDraft = { id: L.id, title: L.title, office: L.office || "", effective: L.effective || "", fileMode: lmouFiles(L).length > 0, pages: (lmouPages[L.id] || []).map(t => ({ text: t, how: "" })) }; renderLmou(); }
   if (a === "ldel") { const L = lmous.find(x => x.id === lCur); modal(`<h3>Delete “${esc(L.title)}”?</h3><p>This removes its text and stored originals for everyone using this page. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
     closeModal();
-    if (S.db) { try { for (let i = 0; i < (L.pages || 0); i++) await S.db.doc(`lmous/${L.id}/pages/${String(i).padStart(4, "0")}`).delete(); await S.db.doc("lmous/" + L.id).delete(); if (S.assets) for (const f of L.files || []) await S.assets.delete(f.id).catch(() => { }); } catch (err) { toast("Couldn't delete"); return; } }
+    if (S.db) { try { for (let i = 0; i < (L.pages || 0); i++) await S.db.doc(`lmous/${L.id}/pages/${String(i).padStart(4, "0")}`).delete(); await S.db.doc("lmous/" + L.id).delete(); if (S.assets) for (const f of L.files || []) if (!f.local) await S.assets.delete(f.id).catch(() => { }); } catch (err) { toast("Couldn't delete"); return; } }
+    for (const f of L.files || []) if (f.local) idb.del("lmf-" + f.id);
     lmous = lmous.filter(x => x.id !== L.id); delete lmouPages[L.id]; if (!S.db) lmouLocalSave(); rebuildLmouDocs(); lCur = null; renderLmou();
   }); }
 });
@@ -1230,7 +1298,7 @@ $("#lwrap").addEventListener("input", e => {
   if (e.target.dataset.d) lDraft[e.target.dataset.d] = e.target.value;
   if (e.target.dataset.p != null) lDraft.pages[+e.target.dataset.p].text = e.target.value;
 });
-$("#lwrap").addEventListener("change", e => { if (e.target.id === "lfiles" && e.target.files.length) processFiles(e.target.files).catch(err => { $("#lprog").textContent = "Couldn't read a file: " + (err.message || err); }); });
+$("#lwrap").addEventListener("change", e => { if (e.target.id === "lfiles" && e.target.files.length && !lUploading) { const fs = [...e.target.files]; e.target.value = ""; uploadLmous(fs).catch(err => { lUploading = false; toast("Couldn't upload: " + (err.message || err)); }); } });
 
 // ---------- editions ----------
 let edList = [], edCfg = null, edImport = null;
@@ -1668,8 +1736,16 @@ function route() {
   if (h === "forms") { setView("forms"); renderForms(); return; }
   if (h.startsWith("lmou-")) {
     const [id, at] = h.slice(5).split("/");
-    setView("lmou"); lCur = id; lDraft = null; renderLmou();
-    const t = at && /^p\d+$/.test(at) && document.getElementById("lm-" + at);
+    const same = view === "lmou" && lCur === id && !lDraft && $("#lwrap article");
+    setView("lmou"); if (!same) { lCur = id; lDraft = null; renderLmou(); }
+    const qi = at && /^p\d+$/.test(at) ? +at.slice(1) : -1;
+    if ($("#lmpdf")) { // shown as the original pages: go to the page the passage is on
+      const p = qi >= 0 && lmouLayout(id).paras[qi];
+      if (!same && !p) window.scrollTo(0, 0);
+      if (p) lmouShow.then(() => { const t = document.getElementById("lp-" + p.pi); if (t) t.scrollIntoView({ block: "start" }); });
+      return;
+    }
+    const t = qi >= 0 && document.getElementById("lm-" + at);
     requestAnimationFrame(() => { if (t) { t.scrollIntoView({ block: "start" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); } else window.scrollTo(0, 0); });
     return;
   }

@@ -7,7 +7,7 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --omit=optional --ignore-scripts && npm cache clean --force
 
 FROM node:22-alpine
-ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0 JCAM_DATA=/data JCAM_WEB=/app/web JCAM_STARTERS=/app/starters JCAM_FLAVOR=docker
+ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0 JCAM_DATA=/data JCAM_WEB=/app/web JCAM_STARTERS=/app/starters JCAM_FORMS=/app/forms JCAM_FLAVOR=docker
 RUN apk upgrade --no-cache
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
@@ -16,6 +16,8 @@ COPY server/server.js server/resources.js server/docx.js server/healthcheck.js .
 COPY web /app/web
 # Grievance starters (.docx) added to the Grievances tab on first start
 COPY starters /app/starters
+# Blank PS forms (PDF) added to the Forms tab on first start
+COPY forms /app/forms
 # The JCAM text is never baked into the image; it is downloaded and parsed on first run.
 # App files stay owned by root (read-only for the app user); only /data is writable.
 RUN rm -rf /app/web/editions /app/web/lib && mkdir -p /data && chown node:node /data && chmod 700 /data

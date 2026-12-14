@@ -53,6 +53,7 @@ export async function startServer({
   dataDir = process.env.JCAM_DATA || path.join(HERE, "..", "data"),
   webDir = process.env.JCAM_WEB || path.join(HERE, "..", "web"),
   startersDir = process.env.JCAM_STARTERS || path.join(HERE, "..", "starters"), // .docx starters added on first start
+  formsDir = process.env.JCAM_FORMS || path.join(HERE, "..", "forms"), // PS forms (PDF) added to Forms on first start
   password = process.env.JCAM_PASSWORD || "",
   model = process.env.JCAM_MODEL || "claude-opus-5-5",
   allowedHosts = (process.env.JCAM_ALLOWED_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
@@ -120,10 +121,10 @@ export async function startServer({
   // already stored (same text or same title) is skipped. When a release ships a changed file, the
   // copy is updated if it is still there, keeping any new title it was given.
   const SEED = "config/bundledStarters";
-  const writeStarterBlob = async (buf, name) => {
+  const writeStarterBlob = async (buf, name, contentType = DOCX_TYPE) => {
     const file = crypto.randomBytes(16).toString("hex");
     await fsp.writeFile(path.join(blobDir, file), buf, { mode: 0o600 });
-    await fsp.writeFile(path.join(blobDir, file + ".json"), JSON.stringify({ contentType: DOCX_TYPE, name, size: buf.length, created: Date.now() }), { mode: 0o600 });
+    await fsp.writeFile(path.join(blobDir, file + ".json"), JSON.stringify({ contentType, name, size: buf.length, created: Date.now() }), { mode: 0o600 });
     return file;
   };
   const dropBlob = async id => { if (blobId(id || "")) { await fsp.rm(path.join(blobDir, id), { force: true }); await fsp.rm(path.join(blobDir, id + ".json"), { force: true }); } };
@@ -163,6 +164,41 @@ export async function startServer({
     if (added || updated) log(`grievance starters: ${added} added, ${updated} updated from ${startersDir}`);
   };
   await seedStarters().catch(e => log("bundled starters failed", e.message));
+
+  // ---- bundled forms: added to the Forms tab on first start, the same way ----
+  // Each file is added once; a form that is deleted stays deleted. A changed file in a later release
+  // replaces the copy if it is still there, keeping any title or category it was given.
+  const FSEED = "config/bundledForms";
+  const seedForms = async () => {
+    let names;
+    try { names = (await fsp.readdir(formsDir)).filter(n => /\.pdf$/i.test(n)).sort(); } catch { return; }
+    const seen = isObj(docs[FSEED]) && isObj(docs[FSEED].files) ? { ...docs[FSEED].files } : {};
+    let added = 0, updated = 0, dirty = false;
+    for (const name of names) {
+      const buf = await fsp.readFile(path.join(formsDir, name));
+      if (buf.subarray(0, 5).toString() !== "%PDF-") { log(`bundled form ${name}: not a PDF`); continue; }
+      const fh = sha(buf).toString("hex"), prev = isObj(seen[name]) ? seen[name] : null;
+      if (prev && prev.fh === fh) continue;
+      dirty = true;
+      if (prev) {
+        const key = "forms/" + prev.id, cur = docs[key];
+        if (isObj(cur) && cur.bundled === name) {
+          docs[key] = { ...cur, file: await writeStarterBlob(buf, name, "application/pdf"), size: buf.length, updated: Date.now() };
+          await dropBlob(cur.file); updated++;
+        }
+        seen[name] = { ...prev, fh }; continue;
+      }
+      const title = name.replace(/\.pdf$/i, "").replace(/\s+-\s+/g, " – ").replace(/\s+/g, " ").trim().slice(0, 200);
+      const id = "b" + crypto.randomBytes(8).toString("hex"), now = Date.now();
+      docs["forms/" + id] = { title, name, file: await writeStarterBlob(buf, name, "application/pdf"), size: buf.length, cat: /^PS Form /i.test(name) ? "PS forms" : "Reference", bundled: name, created: now, updated: now };
+      seen[name] = { id, fh }; added++;
+    }
+    if (!dirty) return;
+    docs[FSEED] = { files: seen, updated: Date.now() };
+    await writeDb();
+    if (added || updated) log(`forms: ${added} added, ${updated} updated from ${formsDir}`);
+  };
+  await seedForms().catch(e => log("bundled forms failed", e.message));
 
   // ---- backups: automatic snapshots of the document store ----
   const backupDir = path.join(dataDir, "backups");

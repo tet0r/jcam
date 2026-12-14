@@ -57,7 +57,7 @@ The app shows a notice when a new version is out.
   - Download the finished write-up as .docx or .txt.
   - Completed grievances are kept in their own list.
 - **Manuals and local MOUs**: add the ELM, M-39 and M-41, or import your LMOU from a PDF or photos. LMOUs are laid out by item, with a contents list.
-- **Forms**: upload the PDF and Word forms you use often (PS forms, RFIs, steward time requests). PDFs open in the browser; Word files download.
+- **Forms**: blank PS forms (1571, 1767, 3189, 3971, 3996, 4056) and a TACS hours-code list are included. Upload the other PDF and Word forms you use often (RFIs, steward time requests) and sort them into categories. PDFs open in the browser; Word files download.
 - **Resources**: a searchable index of steward material from [From A to Arbitration](https://fromatoarbitration.com/).
 - **Backups**: download everything as one file and restore it anywhere. Daily automatic snapshots.
 - **New JCAM editions**: load a new year's JCAM in Settings. It shows what changed, and your saved citations carry over.

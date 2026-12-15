@@ -36,7 +36,8 @@ Pick one of the two options below.
    docker compose up -d
    ```
 
-2. Open http://localhost:8080 and go to **Settings → Download and read**.
+2. Open http://localhost:8080. The first time, it asks you to create the admin account. It needs the **setup code** printed in the server's log: run `docker compose logs jcam` in that folder, or open the container's **Logs** in Portainer.
+3. Go to **Settings → Download and read**.
 
 By default, only the computer running Docker can open it. To use it from phones and other computers, see [Using it from other devices](#using-it-from-other-devices).
 
@@ -71,12 +72,15 @@ Everything above works without AI. With an Anthropic API key, Claude can draft a
 
 ### Using it from other devices
 
-Set a password, and let Docker accept connections from other devices. In `docker-compose.yml`:
+Change the port line in `docker-compose.yml` to `"8080:8080"` and run `docker compose up -d` again. Everyone signs in with their own account. It is better still to put it behind a reverse proxy with HTTPS. See [SECURITY.md](SECURITY.md).
 
-- change the port line to `"8080:8080"`;
-- set `JCAM_PASSWORD`.
+### User accounts (Docker)
 
-Then run `docker compose up -d` again. It is better still to put it behind a reverse proxy with HTTPS. See [SECURITY.md](SECURITY.md).
+- **Admin**: the first account, made at setup. Admins manage users and change the shared content: local MOUs, forms, grievance starters, manuals, the JCAM edition, the API key and backups. The grievances and saved passages kept before accounts existed become the first admin's.
+- **Members**: read everything, and keep their own grievances and saved passages. They can also upload their own local MOUs and forms. Everything a member keeps or uploads is theirs alone: nobody else sees it, admins included. The local MOUs and forms the server shares with everyone can only be changed by an admin. Each member can upload up to 1 GB.
+- **Adding people**: in **Settings → Users**, add someone with a password you give them, or leave the password blank to email them a link to choose their own.
+- **Signups and password resets** need email. In **Settings → Email and signups**, enter your mail provider's SMTP details (for Gmail: `smtp.gmail.com`, port 465, SSL on, and an [app password](https://support.google.com/accounts/answer/185833)) and the address people use to reach the app. Then you can turn on signups: people create an account, confirm their email, and are in as members. Anyone can reset a forgotten password by email.
+- The desktop app has no accounts: it is for one person on one computer.
 
 ### Server settings
 
@@ -84,8 +88,10 @@ Then run `docker compose up -d` again. It is better still to put it behind a rev
 |---|---|---|
 | `PORT` | `8080` | |
 | `JCAM_DATA` | `/data` | Where everything is stored |
-| `JCAM_PASSWORD` | – | If set, the browser asks for it (any username). Wrong guesses are rate-limited. |
-| `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. Without a password the server answers only to IP addresses and local names unless the name is listed here. |
+| `JCAM_PASSWORD` | – | An extra shared password the browser asks for before the sign-in page (any username). Not needed with accounts; leave it unset. |
+| `JCAM_USER_QUOTA_MB` | `1024` | How much each member can upload (their own LMOUs and forms). Admins aren't limited. |
+| `JCAM_ACCOUNTS` | on | `off` turns user accounts off: one shared space, as before 1.4. Then protect it with `JCAM_PASSWORD`. |
+| `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. With accounts off and no password, the server answers only to IP addresses and local names unless the name is listed here. |
 | `ANTHROPIC_API_KEY` | – | Turns on AI features. You can also paste a key in Settings, or sign in with `ant auth login` on the host. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
 | `JCAM_RESOURCES` | on | `off` hides the resources index and stops its daily fetch |

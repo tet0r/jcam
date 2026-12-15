@@ -61,6 +61,7 @@ export async function startServer({
   resources = !/^(off|false|0|no)$/i.test(process.env.JCAM_RESOURCES || ""),
   token = "",          // desktop app: per-launch secret, required as a cookie on every request
   flavor = process.env.JCAM_FLAVOR || "docker", // docker | desktop | source: how updates are installed
+  accounts = !/^(off|false|0|no)$/i.test(process.env.JCAM_ACCOUNTS || ""), // user accounts (never in the desktop app, which has one user)
   log = console.log,
 } = {}) {
   await fsp.mkdir(path.join(dataDir, "blobs"), { recursive: true, mode: 0o700 });
@@ -93,8 +94,18 @@ export async function startServer({
   const SEG = /^[A-Za-z0-9_\-.~:@+]{1,128}$/;
   const validPath = (p, even) => { if (typeof p !== "string" || p.length > 1024) return false; const s = p.split("/"); return s.length <= 16 && s.every(x => SEG.test(x) && x !== "." && x !== "..") && (s.length % 2 === 0) === even; };
   const isObj = d => !!d && typeof d === "object" && !Array.isArray(d);
-  const clients = new Set(); // SSE listeners
-  const changed = p => { for (const res of clients) res.write(`data: ${JSON.stringify({ path: p })}\n\n`); };
+  const clients = new Map(); // SSE listeners → the account each belongs to
+  // A person's own data (data/users/<id>/…) is announced only to that person.
+  const changed = p => { const s = p.split("/"), owner = s[0] === "data" && s[1] === "users" ? s[2] : null; for (const [res, uid] of clients) if (!owner || !acct || uid === owner) res.write(`data: ${JSON.stringify({ path: p })}\n\n`); };
+
+  // ---- user accounts (see accounts.js) ----
+  const acct = accounts && !token && flavor !== "desktop" ? await (await import("./accounts.js")).openAccounts({ // loaded only here, so the desktop app ships without it // the desktop and portable apps never have accounts
+    dataDir, settings, saveSettings, log,
+    onUserRemoved: async id => { // their grievances, saved passages, LMOUs and forms, and the files they uploaded
+      const pre = `data/users/${id}/`; for (const k of Object.keys(docs)) if (k.startsWith(pre)) delete docs[k]; persist();
+      for (const f of await fsp.readdir(blobDir)) if (f.endsWith(".json")) { const m = await blobMeta(f.slice(0, -5)); if (m && m.owner === id) await dropBlob(f.slice(0, -5)); }
+    },
+  }) : null;
 
   // ---- blobs ----
   const blobDir = path.join(dataDir, "blobs");
@@ -304,6 +315,9 @@ export async function startServer({
   const authFail = limiter(20, 15 * 60 * 1000);   // wrong passwords per address
   const claudeRate = limiter(120, 10 * 60 * 1000); // Claude calls per address
   const ipOf = req => req.socket.remoteAddress || "?";
+  const authRate = limiter(30, 15 * 60 * 1000);   // sign-in, signup and reset attempts per address
+  const emailFail = limiter(10, 15 * 60 * 1000);  // wrong passwords per account
+  const mailRate = limiter(5, 60 * 60 * 1000);    // emails asked for, per address and per account
 
   const cookies = req => Object.fromEntries(String(req.headers.cookie || "").split(";").map(s => s.trim()).filter(Boolean).map(s => { const i = s.indexOf("="); return [s.slice(0, i), s.slice(i + 1)]; }));
   const checkAuth = req => {
@@ -327,7 +341,15 @@ export async function startServer({
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
     return /^[a-z0-9-]+$/.test(h) || /^[a-z0-9.-]+\.(localhost|local|lan|home|home\.arpa|internal|intranet|corp|private)$/.test(h);
   };
-  const hostOk = req => allowedHosts.length ? allowedHosts.includes(String(req.headers.host || "").toLowerCase()) : (password || token ? true : localHost(req.headers.host));
+  const hostOk = req => allowedHosts.length ? allowedHosts.includes(String(req.headers.host || "").toLowerCase()) : (password || token || acct ? true : localHost(req.headers.host));
+  const isHttps = req => !!req.socket.encrypted || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase() === "https";
+  const sessionCookie = (req, res, t) => res.setHeader("Set-Cookie", `jcam_s=${t || ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${t ? 30 * 86400 : 0}${isHttps(req) ? "; Secure" : ""}`);
+  const ADMIN_ONLY = /^\/api\/(settings|starters|backup|backups|restore|fetch-pdf|admin)(\/|$)/;
+  // With accounts, a file a member uploads (their own LMOUs and forms) is theirs alone: it records its owner,
+  // only they can open or delete it, and each member's files are capped in total.
+  const USER_QUOTA = (+process.env.JCAM_USER_QUOTA_MB || 1024) * MB;
+  const blobMeta = async id => { try { return JSON.parse(await fsp.readFile(path.join(blobDir, id + ".json"), "utf8")); } catch { return null; } };
+  const ownedBytes = async uid => { let n = 0; for (const f of await fsp.readdir(blobDir)) if (f.endsWith(".json")) { const m = await blobMeta(f.slice(0, -5)); if (m && m.owner === uid) n += +m.size || 0; } return n; };
   // Every API call from the page carries X-JCAM: 1. Browsers won't send that header cross-site
   // without a CORS preflight, which this server never approves, so other sites can't drive the API.
   const sameOrigin = req => {
@@ -352,7 +374,60 @@ export async function startServer({
         if (p !== "/api/events" && req.headers["x-jcam"] !== "1") return send(res, 403, { code: "forbidden", message: "Missing X-JCAM header." });
       }
 
-      if (p === "/api/health") return send(res, 200, { selfhost: true, ai: !!anthropic, model, keySaved: !!settings.apiKey, version: VERSION, flavor, updateCheck, resources });
+      // Accounts: without a session only the app's own files and the sign-in API answer.
+      const sid = acct ? cookies(req).jcam_s || "" : "";
+      const me = acct ? acct.userFor(sid) : null;
+      const admin = !acct || (me && me.role === "admin");
+      if (p === "/api/health") return send(res, 200, {
+        selfhost: true, ai: !!anthropic, model, keySaved: admin ? !!settings.apiKey : false, version: VERSION, flavor, updateCheck, resources,
+        ...(acct ? { accounts: true, setup: acct.needSetup(), signups: acct.signupsOpen(), mail: acct.mailReady(), user: acct.pub(me) } : {}),
+      });
+      if (acct && p.startsWith("/api/auth/")) {
+        if (req.method !== "POST") return send(res, 405, { code: "invalid_argument" });
+        const what = p.slice(10), ip = ipOf(req);
+        if (["setup", "login", "signup", "resend", "verify", "forgot", "reset"].includes(what) && !authRate(ip)) return send(res, 429, { code: "rate_limited", message: "Too many tries. Wait 15 minutes." });
+        const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" });
+        const email = String(b.email || "").trim().toLowerCase();
+        if (["signup", "resend", "forgot"].includes(what) && (!mailRate("ip:" + ip) || (email && !mailRate("e:" + email)))) return send(res, 429, { code: "rate_limited", message: "Too many emails asked for. Wait an hour." });
+        let out;
+        if (what === "setup") out = await acct.setup(b, req.headers.origin || `${isHttps(req) ? "https" : "http"}://${req.headers.host}`);
+        else if (what === "login") {
+          if (authFail.blocked(ip) || emailFail.blocked(email)) return send(res, 429, { code: "rate_limited", message: "Too many wrong passwords. Try again in 15 minutes." });
+          out = await acct.login(b);
+          if (out[0] === 401) { authFail(ip); emailFail(email); }
+        }
+        else if (what === "logout") { acct.logout(sid); sessionCookie(req, res, ""); return send(res, 200, { ok: true }); }
+        else if (what === "signup") out = await acct.signup(b);
+        else if (what === "resend") out = acct.resend(b);
+        else if (what === "verify") out = acct.verify(b);
+        else if (what === "forgot") out = acct.forgot(b);
+        else if (what === "reset") out = await acct.reset(b);
+        else if (!me) return send(res, 401, { code: "signin", message: "Sign in first." });
+        else if (what === "password") out = await acct.changePassword(me, sid, b);
+        else if (what === "profile") out = acct.profile(me, b);
+        else return send(res, 404, { code: "not_found" });
+        if (out[2]) sessionCookie(req, res, out[2]);
+        return send(res, out[0], out[1]);
+      }
+      if (acct && !me) {
+        if (p.startsWith("/api/") || p.startsWith("/_blob/") || p.startsWith("/editions/")) return send(res, 401, { code: "signin", message: "Sign in first." });
+      }
+      if (!admin && ADMIN_ONLY.test(p)) return send(res, 403, { code: "forbidden", message: "Only an admin can do that." });
+
+      if (acct && p.startsWith("/api/admin/")) {
+        const um = p.match(/^\/api\/admin\/users\/([a-z0-9]{1,32})(\/reset)?$/);
+        let out;
+        if (p === "/api/admin/users" && req.method === "GET") out = acct.list();
+        else if (p === "/api/admin/users" && req.method === "POST") { const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" }); out = await acct.add(b); }
+        else if (um && um[2] && req.method === "POST") out = await acct.sendReset(um[1]);
+        else if (um && req.method === "POST") { const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" }); out = acct.edit(me, um[1], b); }
+        else if (um && req.method === "DELETE") out = await acct.remove(me, um[1]);
+        else if (p === "/api/admin/config" && req.method === "GET") out = acct.config();
+        else if (p === "/api/admin/config" && req.method === "POST") { const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" }); out = await acct.setConfig(b); }
+        else if (p === "/api/admin/test-email" && req.method === "POST") out = await acct.testEmail(me);
+        else return send(res, 404, { code: "not_found" });
+        return send(res, out[0], out[1]);
+      }
 
       if (p === "/api/settings" && req.method === "POST") {
         const body = await readJson(req);
@@ -365,9 +440,14 @@ export async function startServer({
       }
 
       // document store
+      // With accounts, data/users/<id>/… belongs to that person alone; everything else is shared:
+      // anyone signed in reads it, only admins change it.
+      const mayRead = dp => { if (!acct) return true; const s = dp.split("/"); return s[0] !== "data" || (s[1] === "users" && s[2] === me.id); };
+      const mayWrite = dp => !acct || (dp.split("/")[0] === "data" ? mayRead(dp) : admin);
       if (p === "/api/db/doc") {
         const dp = url.searchParams.get("path");
         if (!validPath(dp, true)) return send(res, 400, { code: "invalid_argument" });
+        if (!(req.method === "GET" ? mayRead(dp) : mayWrite(dp))) return send(res, 403, { code: "forbidden", message: req.method === "GET" ? "That isn't yours." : "Only an admin can change shared content." });
         if (req.method === "GET") return send(res, 200, Object.hasOwn(docs, dp) ? { exists: true, data: docs[dp] } : { exists: false });
         if (req.method === "PUT") { const data = await readJson(req, LIMITS.doc); if (!isObj(data)) return send(res, 400, { code: "invalid_argument" }); docs[dp] = data; persist(); changed(dp); return send(res, 200, { ok: true }); }
         if (req.method === "DELETE") { delete docs[dp]; persist(); changed(dp); return send(res, 200, { ok: true }); }
@@ -376,6 +456,7 @@ export async function startServer({
       if (p === "/api/db/col" && req.method === "GET") {
         const cp = url.searchParams.get("path");
         if (!validPath(cp, false)) return send(res, 400, { code: "invalid_argument" });
+        if (!mayRead(cp)) return send(res, 403, { code: "forbidden", message: "That isn't yours." });
         const pre = cp + "/", depth = cp.split("/").length + 1;
         const out = Object.keys(docs).filter(k => k.startsWith(pre) && k.split("/").length === depth).sort().map(k => ({ id: k.slice(pre.length), data: docs[k] }));
         return send(res, 200, out);
@@ -383,7 +464,7 @@ export async function startServer({
       if (p === "/api/events") {
         if (clients.size >= 200) return send(res, 503, { code: "unavailable" });
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-        res.write(": hi\n\n"); clients.add(res);
+        res.write(": hi\n\n"); clients.set(res, me ? me.id : "");
         const ka = setInterval(() => res.write(": ka\n\n"), 25000);
         req.on("close", () => { clearInterval(ka); clients.delete(res); });
         return;
@@ -391,21 +472,25 @@ export async function startServer({
 
       // files
       if (p === "/api/assets" && req.method === "POST") {
+        const owner = admin ? undefined : me.id;
+        if (owner && (await ownedBytes(owner)) + (+req.headers["content-length"] || 0) > USER_QUOTA) return send(res, 413, { code: "quota_exceeded", message: "You've used all the upload space this server allows each person. Delete some of your uploads first." });
         const buf = await readBody(req, LIMITS.upload);
         const id = crypto.randomBytes(16).toString("hex");
         const contentType = cleanType(req.headers["content-type"]);
         await fsp.writeFile(path.join(blobDir, id), buf, { mode: 0o600 });
-        await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ contentType, name: cleanName(req.headers["x-filename"]), size: buf.length, created: Date.now() }), { mode: 0o600 });
+        await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ contentType, name: cleanName(req.headers["x-filename"]), size: buf.length, created: Date.now(), ...(owner ? { owner } : {}) }), { mode: 0o600 });
         return send(res, 200, { id, url: "/_blob/" + id, sizeBytes: buf.length, contentType });
       }
       if (p.startsWith("/api/assets/") && req.method === "DELETE") {
         const id = blobId(p.slice(12)); if (!id) return send(res, 400, { code: "invalid_argument" });
+        if (acct) { const m = await blobMeta(id); if (m && (m.owner ? m.owner !== me.id : !admin)) return send(res, 403, { code: "forbidden", message: m.owner ? "That isn't yours." : "Only an admin can delete shared files." }); }
         await fsp.rm(path.join(blobDir, id), { force: true }); await fsp.rm(path.join(blobDir, id + ".json"), { force: true });
         return send(res, 200, { ok: true });
       }
       if (p.startsWith("/_blob/") && (req.method === "GET" || req.method === "HEAD")) {
         const id = blobId(p.slice(7)); if (!id) return send(res, 404, "not found", "text/plain");
         let meta = {}; try { meta = JSON.parse(await fsp.readFile(path.join(blobDir, id + ".json"), "utf8")); } catch { return send(res, 404, "not found", "text/plain"); }
+        if (acct && meta.owner && meta.owner !== me.id) return send(res, 404, "not found", "text/plain");
         const type = cleanType(meta.contentType), inline = INLINE_TYPES.has(type);
         const name = cleanName(meta.name) || id;
         res.writeHead(200, {
@@ -481,7 +566,7 @@ export async function startServer({
         for (const [id, x] of blobs) {
           const meta = isObj(x.meta) ? x.meta : {};
           await fsp.writeFile(path.join(blobDir, id), Buffer.from(x.data, "base64"), { mode: 0o600 });
-          await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ contentType: cleanType(meta.contentType), name: cleanName(meta.name), size: +meta.size || 0, created: +meta.created || Date.now() }), { mode: 0o600 });
+          await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ contentType: cleanType(meta.contentType), name: cleanName(meta.name), size: +meta.size || 0, created: +meta.created || Date.now(), ...(typeof meta.owner === "string" && SEG.test(meta.owner) ? { owner: meta.owner } : {}) }), { mode: 0o600 });
         }
         await replaceDocs(next);
         return send(res, 200, { ok: true, docs: Object.keys(next).length, files: blobs.length });
@@ -539,7 +624,7 @@ export async function startServer({
       // Claude proxy: the page runs the tool loop; the server adds credentials and model settings.
       if (p === "/api/claude" && req.method === "POST") {
         if (!anthropic) return send(res, 503, { code: "not_granted", message: "No Anthropic credentials configured." });
-        if (!claudeRate(ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many requests — wait a few minutes." });
+        if (!claudeRate(me ? "u:" + me.id : ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many requests — wait a few minutes." });
         const body = await readJson(req, LIMITS.claude);
         const messages = isObj(body) && body.messages;
         if (!Array.isArray(messages) || !messages.length || messages.length > 60 || messages.some(m => !isObj(m) || !["user", "assistant"].includes(m.role))) return send(res, 400, { code: "invalid_argument", message: "Bad messages." });
@@ -602,7 +687,8 @@ export async function startServer({
   const addr = server.address();
   if (token) allowedHosts.push(`127.0.0.1:${addr.port}`, `localhost:${addr.port}`);
   log(`JCAM Reader ${VERSION} on http://${host === "0.0.0.0" ? "localhost" : host}:${addr.port}  (data: ${dataDir}, AI: ${anthropic ? model : "off"})`);
-  if (!password && !token && !["127.0.0.1", "localhost", "::1"].includes(host)) log("WARNING: no JCAM_PASSWORD set and the server accepts connections from other machines. Anyone who can reach it can read and change its data. Set JCAM_PASSWORD, or put it behind a reverse proxy that requires sign-in.");
+  if (acct) acct.announceSetup();
+  if (!password && !token && !acct && !["127.0.0.1", "localhost", "::1"].includes(host)) log("WARNING: no JCAM_PASSWORD set and the server accepts connections from other machines. Anyone who can reach it can read and change its data. Set JCAM_PASSWORD, or put it behind a reverse proxy that requires sign-in.");
   return { server, port: addr.port };
 }
 

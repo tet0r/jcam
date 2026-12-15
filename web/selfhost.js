@@ -20,6 +20,7 @@ const META = { fromCache: false, hasPendingWrites: false };
 async function api(method, url, body) {
   const r = await shFetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && j.code === "signin") { location.reload(); throw { code: "unauthenticated", message: "Signed out" }; } // the session ended: back to the sign-in screen
   if (!r.ok) throw { code: j.code || (r.status === 429 ? "rate_limited" : "unavailable"), message: j.message || "HTTP " + r.status };
   return j;
 }
@@ -112,11 +113,14 @@ export function makeCaps(health) {
 
   return {
     db: { doc, collection: col },
-    user: { id: async () => "local", canEdit: async () => true, isOwner: async () => true, can: async () => true },
+    // With accounts each person has their own id (the first admin keeps "local", which holds the data from before accounts); only admins change shared content.
+    user: health.user
+      ? { id: async () => health.user.id, canEdit: async () => health.user.role === "admin", isOwner: async () => health.user.role === "admin", can: async () => health.user.role === "admin" }
+      : { id: async () => "local", canEdit: async () => true, isOwner: async () => true, can: async () => true },
     assets: {
       upload: async blob => {
         const r = await shFetch("api/assets", { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream", "X-Filename": enc(blob.name || "") }, body: blob });
-        if (!r.ok) throw { code: "unavailable", message: "Upload failed" };
+        if (!r.ok) { const j = await r.json().catch(() => ({})); throw { code: j.code || "unavailable", message: j.message || "Upload failed" }; }
         return r.json();
       },
       delete: id => api("DELETE", "api/assets/" + enc(id)),

@@ -22,7 +22,7 @@ async function boot() {
   const token = crypto.randomBytes(32).toString("hex");
   const appDir = path.join(__dirname, "app");
   const { startServer } = await import(pathToFileURL(path.join(appDir, "server", "server.js")).href);
-  const { port } = await startServer({ port: 0, host: "127.0.0.1", dataDir: dataDir(), webDir: path.join(appDir, "web"), startersDir: path.join(appDir, "starters"), formsDir: path.join(appDir, "forms"), password: "", token, flavor: "desktop" });
+  const { port } = await startServer({ port: 0, host: "127.0.0.1", dataDir: dataDir(), webDir: path.join(appDir, "web"), startersDir: path.join(appDir, "starters"), formsDir: path.join(appDir, "forms"), password: "", token, flavor: "desktop", accounts: false }); // one person, one computer: never user accounts
   origin = `http://127.0.0.1:${port}`;
   await session.defaultSession.cookies.set({ url: origin, name: "jcam_t", value: token, httpOnly: true, sameSite: "strict" });
   createWindow(origin + "/");

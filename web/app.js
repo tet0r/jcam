@@ -782,8 +782,8 @@ function starterListHtml() {
 function startersHtml() {
   if (!SH) return `<h3>Grievance starters</h3><p class="mute small">Uploading .docx grievance starters needs the self-hosted server or the desktop app.</p>`;
   return `<div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0">Grievance starters <span class="mute small" style="font-weight:400" id="stcount">${starterCount()}</span></h3>
-    <label class="btn">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label></div>
-    <p class="mute small">Open a starter to read it, start a grievance from it, download or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped.</p>
+    ${S.canEdit !== false ? `<label class="btn">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label>` : ""}</div>
+    <p class="mute small">${S.canEdit !== false ? "Open a starter to read it, start a grievance from it, download or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped." : "Open a starter to read it, start a grievance from it, or download it."}</p>
     <input type="search" id="stq" placeholder="Search starters (title or text)" value="${esc(stQ)}" style="width:100%;margin-bottom:8px">
     <div class="list stlist" id="stlist">${starterListHtml()}</div>`;
 }
@@ -864,10 +864,10 @@ function openStarter(id) {
   const s = starters.find(x => x.id === id); if (!s) { toast("That starter is gone"); return; }
   modal(`<h3 style="margin-bottom:4px">${esc(s.title)}</h3><p class="mute small" style="margin-top:0">${esc(s.name || "")} · added ${new Date(s.created).toLocaleDateString()}${s.updated && s.updated !== s.created ? ` · updated ${new Date(s.updated).toLocaleDateString()}` : ""}</p>
     <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:15px/1.5 'Source Serif 4',Georgia,serif;border:1px solid var(--line);border-radius:8px;padding:12px">${esc(s.text || "")}</div>
-    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}<button class="btn" data-del>Delete from server</button><button class="btn" data-close>Close</button></div>`, c => {
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}${S.canEdit !== false ? `<button class="btn" data-del>Delete from server</button>` : ""}<button class="btn" data-close>Close</button></div>`, c => {
     c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); openGrievance(g.id); toast("Draft started from the starter"); };
     c.querySelector("[data-cp]").onclick = () => copy(s.text || "");
-    c.querySelector("[data-del]").onclick = () => modal(`<h3>Delete “${esc(s.title)}” from the server?</h3><p>This removes the starter and its stored .docx for everyone using this server. Drafts already started from it are kept. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = async () => {
+    if (c.querySelector("[data-del]")) c.querySelector("[data-del]").onclick = () => modal(`<h3>Delete “${esc(s.title)}” from the server?</h3><p>This removes the starter and its stored .docx for everyone using this server. Drafts already started from it are kept. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = async () => {
       const r = await shFetch("api/starters/" + encodeURIComponent(s.id), { method: "DELETE" }).catch(() => null);
       if (!r || !r.ok) { toast("Couldn't delete it"); return; }
       starters = starters.filter(x => x.id !== s.id); rebuildStarterDocs(); closeModal(); toast("Deleted"); if (view === "griev") renderGriev();
@@ -936,16 +936,26 @@ function rebuildLmouDocs() {
 }
 function lmouLocalLoad() { lmous = LS.get("jcam.lmous", []); lmouPages = LS.get("jcam.lmouPages", {}); rebuildLmouDocs(); }
 function lmouLocalSave() { LS.set("jcam.lmous", lmous); LS.set("jcam.lmouPages", lmouPages); }
+// On a server with accounts, members can upload LMOUs and forms of their own. Those are kept in their
+// own space (data/users/<id>/…) and seen only by them; the shared ones can be changed only by an admin.
+const acctMember = () => !!(SH && SH.health.accounts && S.uid && S.canEdit === false);
+const mySpace = () => `data/users/${S.uid}/lists/`;
+const canChange = x => !!x && (x.mine ? true : S.canEdit !== false);
+const lpath = L => (L.mine ? mySpace() : "") + "lmous/" + L.id;
 async function lmouCloudAttach() {
-  S.db.collection("lmous").onSnapshot(async snap => {
+  const part = { shared: [], mine: [] };
+  const watch = (col, key) => S.db.collection(col).onSnapshot(async snap => {
     if (snap.metadata.fromCache) return;
-    const metas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const metas = snap.docs.map(d => ({ id: d.id, ...d.data(), ...(key === "mine" ? { mine: true } : {}) }));
     for (const m of metas) if (!lmouPages[m.id] || lmouPages[m.id].length !== m.pages || (lmous.find(x => x.id === m.id) || {}).updated !== m.updated) {
-      try { const ps = await S.db.doc("lmous/" + m.id).collection("pages").get(); const arr = []; ps.docs.forEach(d => { const x = d.data(); arr[x.n] = x.text || ""; }); lmouPages[m.id] = arr; } catch (e) { }
+      try { const ps = await S.db.doc(lpath(m)).collection("pages").get(); const arr = []; ps.docs.forEach(d => { const x = d.data(); arr[x.n] = x.text || ""; }); lmouPages[m.id] = arr; } catch (e) { }
     }
-    lmous = metas.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    part[key] = metas;
+    lmous = part.shared.concat(part.mine).sort((a, b) => (a.title || "").localeCompare(b.title || ""));
     rebuildLmouDocs(); if (view === "lmou" && !lDraft) renderLmou();
   }, () => { });
+  watch("lmous", "shared");
+  if (acctMember()) watch(mySpace() + "lmous", "mine");
 }
 // ---------- forms ----------
 // Frequently used forms (PDF or Word), stored on the server and listed on the Forms tab.
@@ -956,27 +966,33 @@ const cleanCat = s => String(s || "").replace(/\s+/g, " ").trim().slice(0, 80);
 const FORM_TYPES = { pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
 const formExt = name => (String(name).match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || "";
 const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const fpath = f => (f.mine ? mySpace() : "") + "forms/" + f.id;
+const sortForms = () => forms.sort((x, y) => (x.title || "").localeCompare(y.title || "", undefined, { numeric: true, sensitivity: "base" }));
 function formsAttach() {
-  S.db.collection("forms").onSnapshot(snap => {
+  const part = { shared: [], mine: [] };
+  const watch = (col, key) => S.db.collection(col).onSnapshot(snap => {
     if (snap.metadata.fromCache) return;
-    forms = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((x, y) => (x.title || "").localeCompare(y.title || "", undefined, { numeric: true, sensitivity: "base" }));
+    part[key] = snap.docs.map(d => ({ id: d.id, ...d.data(), ...(key === "mine" ? { mine: true } : {}) }));
+    forms = part.shared.concat(part.mine); sortForms();
     if (view === "forms") renderForms();
   }, () => { });
+  watch("forms", "shared");
+  if (acctMember()) watch(mySpace() + "forms", "mine");
 }
 function renderForms() {
-  const w = $("#fwrap"), on = !!(S.db && S.assets), canAdd = on && S.canEdit !== false;
+  const w = $("#fwrap"), on = !!(S.db && S.assets), canAdd = on && (S.canEdit !== false || acctMember());
   const q = fq.trim().toLowerCase(), list = q ? forms.filter(f => (f.title + " " + f.name + " " + (f.cat || "")).toLowerCase().includes(q)) : forms;
   const cats = formCats(), byCat = new Map([...cats.map(c => [c, []]), ["", []]]);
   for (const f of list) byCat.get(cleanCat(f.cat)).push(f);
   w.innerHTML = `<h2>Forms</h2>
-    <p class="mute" style="max-width:62ch">Keep the forms you use often in one place: PS forms, RFIs, steward time requests, interview sheets. PDFs open in a new tab; Word files download.</p>
+    <p class="mute" style="max-width:62ch">Keep the forms you use often in one place: PS forms, RFIs, steward time requests, interview sheets. PDFs open in a new tab; Word files download.${acctMember() ? " The forms you upload are yours: only you can see them. The others come from this server, and only an admin can change them." : ""}</p>
     ${!on ? `<div class="empty">Forms are stored on your JCAM server. Open this page from the self-hosted server or the desktop app to use them.</div>` : `
     ${canAdd ? `<div class="row" style="margin:12px 0;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">Upload forms<input type="file" id="ffiles" multiple accept=".pdf,.docx,application/pdf,${FORM_TYPES.docx}" hidden></label><label class="small" style="display:flex;gap:6px;align-items:center">Category <input type="text" id="fcat" list="fcats" value="${esc(fcat)}" placeholder="optional" maxlength="80" style="width:180px" aria-label="Category for new uploads"></label>${catList("fcats")}<span class="mute small" id="fprog">PDF or Word (.docx), several at once is fine.</span></div>` : ""}
     ${forms.length > 6 ? `<input type="search" id="fq" value="${esc(fq)}" placeholder="Filter forms" aria-label="Filter forms" style="width:100%;max-width:420px;margin:4px 0 12px">` : ""}
     <div id="flist">${list.length ? [...byCat].filter(([, fs]) => fs.length).map(([cat, fs]) => `${cats.length ? `<h3 class="fcat">${esc(cat || "No category")} <span class="mute small">${fs.length}</span></h3>` : ""}<div class="list">${fs.map(f => {
       const ext = formExt(f.name), pdf = ext === "pdf", href = "_blob/" + encodeURIComponent(f.file);
-      return `<div class="frow"><div class="fmain"><b>${esc(f.title)}</b><span class="mute small"><span class="tag ${pdf ? "" : "e"}">${pdf ? "PDF" : "Word"}</span> ${esc(f.name)} · ${fmtSize(f.size || 0)} · added ${new Date(f.created).toLocaleDateString()}</span></div>
-        <div class="row">${pdf ? `<a class="btn sm" href="${href}" target="_blank" rel="noopener">Open</a>` : ""}<a class="btn sm" href="${href}" download="${esc(f.name)}">Download</a>${canAdd ? `<button class="btn sm" data-fren="${esc(f.id)}">Edit</button><button class="btn sm" data-fdel="${esc(f.id)}">Delete</button>` : ""}</div></div>`;
+      return `<div class="frow"><div class="fmain"><b>${esc(f.title)}${f.mine && acctMember() ? ` <span class="tag">Yours</span>` : ""}</b><span class="mute small"><span class="tag ${pdf ? "" : "e"}">${pdf ? "PDF" : "Word"}</span> ${esc(f.name)} · ${fmtSize(f.size || 0)} · added ${new Date(f.created).toLocaleDateString()}</span></div>
+        <div class="row">${pdf ? `<a class="btn sm" href="${href}" target="_blank" rel="noopener">Open</a>` : ""}<a class="btn sm" href="${href}" download="${esc(f.name)}">Download</a>${on && canChange(f) ? `<button class="btn sm" data-fren="${esc(f.id)}">Edit</button><button class="btn sm" data-fdel="${esc(f.id)}">Delete</button>` : ""}</div></div>`;
     }).join("")}</div>`).join("") : `<div class="empty">${q ? "No form matches." : "No forms yet." + (canAdd ? " Upload the PDFs and Word files you use most." : "")}</div>`}</div>`}`;
 }
 async function uploadForms(files) {
@@ -992,9 +1008,10 @@ async function uploadForms(files) {
       const r = await S.assets.upload(blob);
       const id = uid(), title = f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim() || f.name;
       const rec = { title, name: f.name, file: r.id, size: f.size, created: Date.now(), updated: Date.now(), ...(cleanCat(fcat) ? { cat: cleanCat(fcat) } : {}) };
-      await S.db.doc("forms/" + id).set(rec);
-      forms = forms.filter(x => x.id !== id).concat([{ id, ...rec }]); added++;
-    } catch (e) { skipped.push(f.name + " (upload failed)"); }
+      const mine = acctMember();
+      await S.db.doc(fpath({ id, mine })).set(rec);
+      forms = forms.filter(x => x.id !== id).concat([{ id, ...rec, ...(mine ? { mine: true } : {}) }]); added++;
+    } catch (e) { skipped.push(f.name + (e && e.code === "quota_exceeded" ? " (you've used all your upload space)" : " (upload failed)")); }
   }
   forms.sort((x, y) => (x.title || "").localeCompare(y.title || "", undefined, { numeric: true, sensitivity: "base" }));
   renderForms();
@@ -1012,15 +1029,15 @@ $("#fwrap").addEventListener("click", e => {
     c.querySelector("#frenf").onsubmit = async ev => {
       ev.preventDefault(); const t = inp.value.trim(), cat = cleanCat(c.querySelector("#frenc").value); if (!t) { inp.focus(); return; }
       if (t !== f.title || cat !== cleanCat(f.cat)) {
-        const rec = { ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== "id" && k !== "cat")), title: t, updated: Date.now(), ...(cat ? { cat } : {}) };
-        try { await S.db.doc("forms/" + f.id).set(rec); f.title = t; if (cat) f.cat = cat; else delete f.cat; } catch (err) { toast("Couldn't save it"); return; }
+        const rec = { ...Object.fromEntries(Object.entries(f).filter(([k]) => !["id", "cat", "mine"].includes(k))), title: t, updated: Date.now(), ...(cat ? { cat } : {}) };
+        try { await S.db.doc(fpath(f)).set(rec); f.title = t; if (cat) f.cat = cat; else delete f.cat; } catch (err) { toast("Couldn't save it"); return; }
         forms.sort((x, y) => (x.title || "").localeCompare(y.title || "", undefined, { numeric: true, sensitivity: "base" }));
       }
       closeModal(); renderForms(); toast("Saved");
     };
   });
-  if (b.dataset.fdel) modal(`<h3>Delete “${esc(f.title)}”?</h3><p>This removes the file from the server for everyone using it. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
-    try { await S.db.doc("forms/" + f.id).delete(); await S.assets.delete(f.file).catch(() => { }); } catch (err) { toast("Couldn't delete it"); return; }
+  if (b.dataset.fdel) modal(`<h3>Delete “${esc(f.title)}”?</h3><p>${f.mine ? "This removes your copy of the file." : "This removes the file from the server for everyone using it. Backups made earlier still contain it."}</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
+    try { await S.db.doc(fpath(f)).delete(); await S.assets.delete(f.file).catch(() => { }); } catch (err) { toast("Couldn't delete it"); return; }
     forms = forms.filter(x => x.id !== f.id); closeModal(); renderForms(); toast("Deleted");
   });
 });
@@ -1111,18 +1128,18 @@ function renderLmou() {
   const w = $("#lwrap");
   if (lDraft) return renderLmouDraft();
   const L = lCur ? lmous.find(x => x.id === lCur) : null;
-  const canAdd = S.canEdit !== false;
+  const canAdd = S.canEdit !== false || acctMember();
   if (!L) {
     w.innerHTML = `<h2>Local Memorandums of Understanding</h2>
-    <p class="mute" style="max-width:62ch">Upload your branch's LMOU PDFs. Each one is kept and shown just as it is. If a PDF has selectable text, that text also shows up in Search.</p>
+    <p class="mute" style="max-width:62ch">Upload your branch's LMOU PDFs. Each one is kept and shown just as it is. If a PDF has selectable text, that text also shows up in Search.${acctMember() ? " The ones you upload are yours: only you can see them. The others come from this server, and only an admin can change them." : ""}</p>
     ${canAdd ? `<p class="row"><button class="btn pri" data-a="upload" ${lUploading ? "disabled" : ""}>Upload PDFs</button><input type="file" id="lfiles" multiple accept="application/pdf,image/jpeg,image/png,image/webp" hidden><span id="lprog" class="small mute" aria-live="polite"></span></p>` : ""}
-    <div class="list">${lmous.map(x => `<button class="gitem" data-l="${esc(x.id)}"><b>${esc(x.title)}</b><span class="mute small">${(n => n + (n === 1 ? " page" : " pages"))((lmouPages[x.id] || []).length)}</span><span class="mute small">${esc([x.office, x.effective].filter(Boolean).join(" · "))}</span></button>`).join("") || `<div class="empty">No local MOUs yet. Upload your PDFs here.</div>`}</div>`;
+    <div class="list">${lmous.map(x => `<button class="gitem" data-l="${esc(x.id)}"><b>${esc(x.title)}${x.mine && acctMember() ? ` <span class="tag">Yours</span>` : ""}</b><span class="mute small">${(n => n + (n === 1 ? " page" : " pages"))((lmouPages[x.id] || []).length)}</span><span class="mute small">${esc([x.office, x.effective].filter(Boolean).join(" · "))}</span></button>`).join("") || `<div class="empty">${canAdd ? "No local MOUs yet. Upload your PDFs here." : "No local MOUs yet."}</div>`}</div>`;
     return;
   }
   const shown = lmouFiles(L), hasText = (lmouPages[L.id] || []).some(t => (t || "").trim());
   const asFile = shown.length && lView !== "text";
   const tog = shown.length && hasText ? `<button class="btn sm" data-a="lview" aria-pressed="${lView === "text"}">${asFile ? "Show as text" : "Show the PDF"}</button>` : "";
-  w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button><div class="row">${tog}${canAdd ? `<button class="btn sm" data-a="edit">${shown.length ? "Rename" : "Edit text"}</button><button class="btn sm" data-a="ldel">Delete</button>` : ""}</div></div>
+  w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button><div class="row">${tog}${canChange(L) ? `<button class="btn sm" data-a="edit">${shown.length ? "Rename" : "Edit text"}</button><button class="btn sm" data-a="ldel">Delete</button>` : ""}</div></div>
     <article class="doc${asFile ? " lmfile" : ""}"><div class="eyebrow">Local MOU${L.office ? " · " + esc(L.office) : ""}${L.effective ? " · " + esc(L.effective) : ""}</div><h1>${esc(L.title)}</h1>
     ${(L.files || []).length ? `<p class="small" style="font-family:Inter,sans-serif">Original${L.files.length > 1 ? "s" : ""}: ${L.files.map(f => f.local ? esc(f.name) : `<a href="_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
     ${asFile ? `<div id="lmpdf" class="lmpdf" aria-label="${esc(L.title)}, as the original pages"><p class="mute small">Opening…</p></div>` : lmouBody(L)}</article>`;
@@ -1249,18 +1266,19 @@ function renderLmouPagesOnly() { const box = $("#lpages"); if (box) box.innerHTM
 async function storeLmou(d) {
   const id = d.id || uid();
   const prev = lmous.find(x => x.id === id);
+  const mine = prev ? !!prev.mine : acctMember(), at = lpath({ id, mine });
   const meta = { title: d.title.trim(), office: d.office.trim(), effective: d.effective.trim(), files: prev ? prev.files || [] : [], pages: d.pages.length, updated: Date.now(), created: prev ? prev.created : Date.now() };
   const texts = d.pages.map(p => p.text);
   try {
     const fileMeta = (f, i, id, local) => ({ id, name: f.name, type: f.type || (isPdfFile(f) ? "application/pdf" : ""), n: (d.counts || [])[i] || 1, ...(local ? { local: true } : {}) });
     if (d.files && !(S.db && S.assets)) for (const [i, f] of d.files.entries()) { const fid = uid(); await idb.put("lmf-" + fid, f); meta.files.push(fileMeta(f, i, fid, true)); }
     if (S.db) {
-      if (S.assets && d.files) for (const [i, f] of d.files.entries()) { try { const a = await S.assets.upload(f); meta.files.push(fileMeta(f, i, a.id)); } catch (e) { toast("Couldn't store " + f.name); return ""; } }
-      for (let i = 0; i < texts.length; i++) await S.db.doc(`lmous/${id}/pages/${String(i).padStart(4, "0")}`).set({ n: i, text: texts[i] });
-      const oldN = prev ? prev.pages : 0; for (let i = texts.length; i < oldN; i++) await S.db.doc(`lmous/${id}/pages/${String(i).padStart(4, "0")}`).delete();
-      await S.db.doc("lmous/" + id).set(meta);
+      if (S.assets && d.files) for (const [i, f] of d.files.entries()) { try { const a = await S.assets.upload(f); meta.files.push(fileMeta(f, i, a.id)); } catch (e) { toast(e && e.code === "quota_exceeded" ? e.message : "Couldn't store " + f.name); return ""; } }
+      for (let i = 0; i < texts.length; i++) await S.db.doc(`${at}/pages/${String(i).padStart(4, "0")}`).set({ n: i, text: texts[i] });
+      const oldN = prev ? prev.pages : 0; for (let i = texts.length; i < oldN; i++) await S.db.doc(`${at}/pages/${String(i).padStart(4, "0")}`).delete();
+      await S.db.doc(at).set(meta);
     }
-    lmous = lmous.filter(x => x.id !== id).concat([{ id, ...meta }]).sort((a, b) => (a.title || "").localeCompare(b.title || "")); lmouPages[id] = texts;
+    lmous = lmous.filter(x => x.id !== id).concat([{ id, ...meta, ...(mine ? { mine: true } : {}) }]).sort((a, b) => (a.title || "").localeCompare(b.title || "")); lmouPages[id] = texts;
     if (!S.db) lmouLocalSave();
     rebuildLmouDocs(); return id;
   } catch (e) { toast(e && e.code === "quota_exceeded" ? "Storage is full" : "Couldn't save — you may need editor access"); return ""; }
@@ -1286,9 +1304,9 @@ $("#lwrap").addEventListener("click", async e => {
   if (a === "pup" || a === "pdown") { const i = +b.dataset.i, j = a === "pup" ? i - 1 : i + 1, P = lDraft.pages; if (j < 0 || j >= P.length) return; [P[i], P[j]] = [P[j], P[i]]; renderLmouPagesOnly(); const nb = $(`#lpages [data-a="${a}"][data-i="${j}"]`); if (nb && !nb.disabled) nb.focus(); }
   if (a === "pdel") { const i = +b.dataset.i; if (lDraft.pages[i].text.trim() && !confirm(`Remove page ${i + 1} and its text?`)) return; lDraft.pages.splice(i, 1); renderLmouPagesOnly(); }
   if (a === "edit") { const L = lmous.find(x => x.id === lCur); lDraft = { id: L.id, title: L.title, office: L.office || "", effective: L.effective || "", fileMode: lmouFiles(L).length > 0, pages: (lmouPages[L.id] || []).map(t => ({ text: t, how: "" })) }; renderLmou(); }
-  if (a === "ldel") { const L = lmous.find(x => x.id === lCur); modal(`<h3>Delete “${esc(L.title)}”?</h3><p>This removes its text and stored originals for everyone using this page. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
+  if (a === "ldel") { const L = lmous.find(x => x.id === lCur); modal(`<h3>Delete “${esc(L.title)}”?</h3><p>${L.mine ? "This removes your copy and its PDF." : "This removes it and its PDF for everyone using this page."} It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => {
     closeModal();
-    if (S.db) { try { for (let i = 0; i < (L.pages || 0); i++) await S.db.doc(`lmous/${L.id}/pages/${String(i).padStart(4, "0")}`).delete(); await S.db.doc("lmous/" + L.id).delete(); if (S.assets) for (const f of L.files || []) if (!f.local) await S.assets.delete(f.id).catch(() => { }); } catch (err) { toast("Couldn't delete"); return; } }
+    if (S.db) { try { for (let i = 0; i < (L.pages || 0); i++) await S.db.doc(`${lpath(L)}/pages/${String(i).padStart(4, "0")}`).delete(); await S.db.doc(lpath(L)).delete(); if (S.assets) for (const f of L.files || []) if (!f.local) await S.assets.delete(f.id).catch(() => { }); } catch (err) { toast("Couldn't delete"); return; } }
     for (const f of L.files || []) if (f.local) idb.del("lmf-" + f.id);
     lmous = lmous.filter(x => x.id !== L.id); delete lmouPages[L.id]; if (!S.db) lmouLocalSave(); rebuildLmouDocs(); lCur = null; renderLmou();
   }); }
@@ -1315,23 +1333,25 @@ function renderEd() {
   const arts = ED.chapters.filter(c => c.kind === "article").length;
   const th = themeNow(), none = !ED.chapters.length;
   w.innerHTML = `<h2>Settings</h2>
+  ${SH && SH.health.user ? `<div id="acctbox"></div>` : ""}
   ${none ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:16px"><b>Load the JCAM to get started.</b><p class="small" style="margin:6px 0 0">${SH ? "Download it straight from the union's website below, or choose a PDF you already have." : "Choose the JCAM PDF below."} It's read on this device in under a minute.</p></div>` : ""}
   <h3>Appearance</h3>
   <div class="row" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk" style="padding:6px 14px;border:1px solid var(--line);border-radius:8px;align-items:center"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
-  ${SH ? `<h3>Drafting with Claude</h3><div class="card"><p class="small" style="margin-top:0">${SH.health.ai ? `On — using <b>${esc(SH.health.model)}</b>${SH.health.keySaved ? " with the API key saved here" : " with the server's own credentials"}.` : "Off. Add an Anthropic API key to turn on grievance drafting and photo transcription. The key stays on this server/computer and is never sent to the browser."}</p>
+  ${SH && canAdmin ? `<h3>Drafting with Claude</h3><div class="card"><p class="small" style="margin-top:0">${SH.health.ai ? `On — using <b>${esc(SH.health.model)}</b>${SH.health.keySaved ? " with the API key saved here" : " with the server's own credentials"}.` : "Off. Add an Anthropic API key to turn on grievance drafting and photo transcription. The key stays on this server/computer and is never sent to the browser."}</p>
     <div class="row"><input type="text" id="apikey" placeholder="${SH.health.keySaved ? "Replace saved key…" : "sk-ant-…"}" autocomplete="off" style="flex:1;min-width:220px"><button class="btn" data-a="savekey">Save key</button>${SH.health.keySaved ? `<button class="btn" data-a="clearkey">Remove key</button>` : ""}</div></div>` : ""}
   <h3>JCAM edition</h3>
   ${none ? "" : `<div class="card"><b>${esc(ED.title)}</b> <span class="mute small">in use${EDKEY === "builtin" ? " · built in" : ""}</span><p class="small mute" style="margin:6px 0 0">${ED.pages.length} pages · ${arts} articles${ED.built ? " · built " + esc(ED.built) : ""}</p></div>`}
   <h3>When a new JCAM comes out</h3>
   <ol class="small" style="max-width:62ch;padding-left:20px"><li>${SH ? "Paste the link to the new PDF on nalc.org below, or download it and choose the file." : "Download the new JCAM PDF from the union's website."}</li><li>It is read on your device, usually in under a minute.</li><li>Look over the list of what changed, then switch to it${S.db && S.assets ? " for everyone who uses this page" : ""}.</li></ol>
   <p class="small mute" style="max-width:62ch">Saved passages and grievance citations keep the edition they came from, so older grievances still quote the text that applied at the time.</p>
-  ${canAdmin ? `<div class="card">${SH ? `<div class="row" style="margin-bottom:10px"><input type="text" id="edurl" value="${esc(pendingPdfUrl || OFFICIAL_PDF)}" aria-label="JCAM PDF link" style="flex:1;min-width:240px"><button class="btn pri" data-a="fetchpdf">Download and read</button></div><p class="small mute" style="margin:0 0 8px">or choose a file:</p>` : ""}<input type="file" id="edfile" accept="application/pdf"><div class="prog" style="margin-top:10px"><i id="edbar"></i></div><p class="small mute" id="edmsg"></p><div id="edres"></div></div>` : `<p class="mute small">Only editors of this page can add editions.</p>`}
+  ${canAdmin ? `<div class="card">${SH ? `<div class="row" style="margin-bottom:10px"><input type="text" id="edurl" value="${esc(pendingPdfUrl || OFFICIAL_PDF)}" aria-label="JCAM PDF link" style="flex:1;min-width:240px"><button class="btn pri" data-a="fetchpdf">Download and read</button></div><p class="small mute" style="margin:0 0 8px">or choose a file:</p>` : ""}<input type="file" id="edfile" accept="application/pdf"><div class="prog" style="margin-top:10px"><i id="edbar"></i></div><p class="small mute" id="edmsg"></p><div id="edres"></div></div>` : `<p class="mute small">${SH && SH.health.accounts ? "Only an admin can add editions." : "Only editors of this page can add editions."}</p>`}
   <h3>Available editions</h3><div class="list">
     ${S.builtinOk ? `<div class="gitem"><b>Built-in edition</b><button class="btn sm" data-use="builtin" ${EDKEY === "builtin" ? "disabled" : ""}>Use</button></div>` : ""}
     ${edList.map(x => `<div class="gitem"><b>${esc(x.title)}</b><span class="row">${canAdmin ? `<button class="btn sm" data-use="${esc(x.id)}" ${EDKEY === x.id ? "disabled" : ""}>Use</button><button class="btn sm" data-edel="${esc(x.id)}">Remove</button>` : ""}</span><span class="mute small">${esc(x.built || "")} · ${x.where === "device" ? "this device only" : "shared"}</span></div>`).join("")}
   </div>
   <h3>Backup</h3>${backupHtml()}
   ${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">JCAM Reader ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
+  if (SH && SH.health.user) import("./auth.js").then(m => { const b = $("#acctbox"); if (b) m.renderAccount(b, SH.health, toast); });
   if (SH) { loadSnapshots(); if (SH.health.updateCheck) getUpdates().then(u => { const m = $("#updmsg"); if (m) m.innerHTML = updText(u); }); }
 }
 async function importPdf(file, source = "") {
@@ -1405,7 +1425,7 @@ $("#v-ed").addEventListener("click", async e => {
     if (k === "builtin") { if (S.db && S.canEdit !== false && edCfg && edCfg.current !== "builtin") await S.db.doc("config/main").set({ current: "builtin", updated: Date.now() }).catch(() => { }); LS.set("jcam.edition", null); await loadBuiltin(); return; }
     const x = edList.find(y => y.id === k); if (!x) return;
     const ed = await loadEditionRecord(x); if (!ed) { toast("Couldn't load that edition"); return; }
-    if (x.where !== "device" && S.db) await S.db.doc("config/main").set({ current: k, updated: Date.now() }).catch(() => { });
+    if (x.where !== "device" && S.db && S.canEdit !== false) await S.db.doc("config/main").set({ current: k, updated: Date.now() }).catch(() => { });
     await useEdition(k, ed, x.where === "device");
   }
   if (b.dataset.edel) {
@@ -1457,7 +1477,7 @@ function renderMan() {
         <div class="prog" style="margin-top:10px${busy ? "" : ";display:none"}"><i></i></div><p class="small mute" data-msg style="margin:6px 0 0">${busy ? "Working…" : `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Source PDF</a> on fromatoarbitration.com`}</p></div>`;
     }).join("")}
     ${SH && canAdmin && MANUALS.some(m => !MAN[m.key]) ? `<button class="btn" data-ma="all">Download all that are missing</button>` : ""}
-    ${canAdmin ? "" : `<p class="mute small">Only editors of this page can add manuals.</p>`}
+    ${canAdmin ? "" : `<p class="mute small">${SH && SH.health.accounts ? "Only an admin can add manuals." : "Only editors of this page can add manuals."}</p>`}
     <p class="small mute" style="max-width:68ch;margin-top:16px">These are unofficial reading copies of the versions posted on that site; the date shown is the revision the PDF says it includes. USPS revises manuals through the Postal Bulletin, so check anything you cite against the current official version.</p>`;
 }
 async function loadManualPdf(key, blob, source) {
@@ -1603,7 +1623,7 @@ $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-rq
 
 // ---------- backup ----------
 function backupHtml() {
-  if (SH) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. Your API key is never included. Keep backups somewhere safe: they contain grievance details.</p>
+  if (SH && S.canEdit !== false) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. Your API key is never included. Keep backups somewhere safe: they contain grievance details.</p>
     <div class="row"><button class="btn pri" data-a="bkdown">Download a full backup</button><label class="btn">Restore from a file…<input type="file" id="bkfile" accept=".json,application/json" hidden></label></div>
     <p class="small mute" style="margin:14px 0 6px">Snapshots of your text (not uploaded files) are taken automatically each day and before every restore; the newest 30 are kept.</p>
     <div id="bksnaps" class="small mute">Loading…</div>
@@ -1784,6 +1804,10 @@ $("#edBadge").addEventListener("click", () => { location.hash = "settings"; });
 const prog = (g, t) => { const bar = $("#lbar"); if (!bar) return; bar.style.width = (t ? 100 * g / t : Math.min(95, g / 15000)) + "%"; $("#lmsg").textContent = `${(g / 1048576).toFixed(1)} MB${t ? " of " + (t / 1048576).toFixed(1) + " MB" : ""}`; };
 async function start() {
   const health = await detectSelfhost();
+  if (health && health.accounts) { // a server with accounts: sign in first (and handle links from emails)
+    const A = await import("./auth.js");
+    if (!health.user || A.authLink()) { $("#loading") && $("#loading").remove(); A.authGate(health); return; }
+  }
   if (health) { SH = makeCaps(health); $("#q").placeholder = "Search the JCAM and local MOUs"; }
   else lmouLocalLoad();
   const devKey = LS.get("jcam.edition", null);

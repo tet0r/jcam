@@ -117,7 +117,7 @@ h3{font:600 16px/1.3 Inter,sans-serif;margin:18px 0 8px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 16px}
 .filters select,.filters label{font-size:14px}
-select,input[type=text],input[type=date],textarea{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 11px;font-size:16px;min-height:44px}
+select,input[type=text],input[type=date],input[type=email],input[type=password],input[type=url],input[type=number],textarea{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 11px;font-size:16px;min-height:44px}
 textarea{width:100%;min-height:110px;resize:vertical;line-height:1.5}
 .res{display:block;padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;text-decoration:none;color:var(--ink)}
 .res:hover{border-color:var(--boxline)}
@@ -153,6 +153,14 @@ pre.out{white-space:pre-wrap;font:14px/1.5 ui-monospace,Consolas,monospace;backg
 .prog{height:8px;background:var(--panel);border-radius:99px;overflow:hidden}.prog i{display:block;height:100%;background:var(--blue);width:0;transition:width .2s}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:50;opacity:0;pointer-events:none;transition:opacity .2s}
 .toast.on{opacity:1}
+.gated body>:not(.authgate):not(.toast){display:none!important}
+.authgate{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:8vh 16px 40px;background:var(--panel)}
+.authcard{width:100%;max-width:420px;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:24px 24px 18px}
+.authcard h1{font:600 24px Inter,sans-serif;margin:6px 0 10px}.authbrand{font:600 13px Inter,sans-serif;color:var(--mute);letter-spacing:.02em}
+.authcard form{display:grid;gap:12px;margin:14px 0}.authcard label{display:grid;gap:4px;font-size:13px;color:var(--mute);font-weight:500}
+.authcard input{min-height:44px}.authnote{border:1px solid var(--boxline);background:var(--box);border-radius:8px;padding:8px 12px;font-size:14px}
+.linkbtn{background:none;border:0;padding:0;color:var(--blue);text-decoration:underline;font:inherit;cursor:pointer}
+.urow select{min-height:34px}
 .modal{position:fixed;inset:0;background:rgba(10,16,24,.5);display:none;z-index:40;align-items:center;justify-content:center;padding:16px}
 .modal.on{display:flex}
 .modal .card{width:min(560px,100%);max-height:86vh;overflow:auto}

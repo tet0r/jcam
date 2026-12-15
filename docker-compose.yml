@@ -3,14 +3,17 @@ services:
     image: ghcr.io/tet0r/jcam:latest
     # build: .            # or build from this repository instead of pulling
     ports:
-      # Only this computer can reach it. To use it from other devices, set JCAM_PASSWORD
-      # and change this to "8080:8080" (better: put it behind a reverse proxy with HTTPS).
+      # Only this computer can reach it. To use it from other devices, change this to
+      # "8080:8080" (better: put it behind a reverse proxy with HTTPS). Everyone signs in
+      # with their own account; the first visit asks for the setup code in `docker compose logs jcam`.
       - "127.0.0.1:8080:8080"
     volumes:
       - jcam-data:/data
     environment:
-      # Strongly recommended whenever other devices can reach the server (any username works).
-      JCAM_PASSWORD: ${JCAM_PASSWORD:-}
+      # Not needed with accounts. An extra shared password asked before the sign-in page.
+      # JCAM_PASSWORD: ""
+      # Set to "off" for no accounts (one shared space); then set JCAM_PASSWORD instead.
+      # JCAM_ACCOUNTS: "off"
       # Optional: turns on grievance drafting and photo transcription.
       # You can also paste a key in the app under Settings.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

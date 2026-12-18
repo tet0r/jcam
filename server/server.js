@@ -13,6 +13,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { COLLECTIONS, SOURCE, MRS, parseCollection, parseMrsIndex, mrsDocItems } from "./resources.js";
 import zlib from "node:zlib";
 import { readDocx, pickTitle, titleKey, titleMatch } from "./docx.js";
+import { fill8190 } from "./form8190.js";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -138,6 +139,8 @@ export async function startServer({
   }) : null;
   // Usage counts for the admin's Statistics section (accounts only; see stats.js).
   const stats = acct ? await (await import("./stats.js")).openStats({ dataDir, log }) : null;
+  // Email reminders before grievance deadlines, for those who turn them on (accounts and email only; see reminders.js)
+  const reminders = acct ? await (await import("./reminders.js")).startReminders({ webDir, getDocs: () => docs, persist, acct, log, locked: v => locked(v) }).catch(e => { log("deadline reminders unavailable: " + e.message); return null; }) : null;
   // docker stop: save pending edits and counts before exiting (the desktop app handles its own shutdown)
   if (flavor !== "desktop" && !token) process.once("SIGTERM", async () => { clearTimeout(saveT); try { await writeDb(); } catch (e) { log("save failed", e.message); } if (stats) stats.flushSync(); process.exit(0); });
 
@@ -239,6 +242,7 @@ export async function startServer({
   // ---- bundled forms: added to the Forms tab on first start, the same way ----
   // Each file is added once; a form that is deleted stays deleted. A changed file in a later release
   // replaces the copy if it is still there, keeping any title or category it was given.
+  let blank8190 = null; // the blank PS Form 8190, read once when first filled
   const FSEED = "config/bundledForms";
   const seedForms = async () => {
     let names;
@@ -575,6 +579,17 @@ export async function startServer({
         return send(res, 200, { ai: !!anthropic, keySaved: !!settings.apiKey });
       }
 
+      // PS Form 8190 filled in from a grievance the page sends (nothing is kept)
+      if (p === "/api/forms/8190" && req.method === "POST") {
+        const g = await readJson(req, LIMITS.json); if (!isObj(g)) return send(res, 400, { code: "invalid_argument" });
+        let blank = blank8190;
+        if (!blank) { try { const n = (await fsp.readdir(formsDir)).find(x => /^PS Form 8190\b.*\.pdf$/i.test(x)); if (n) blank = blank8190 = await fsp.readFile(path.join(formsDir, n)); } catch { } }
+        if (!blank) return send(res, 404, { code: "not_found", message: "The blank PS Form 8190 isn't on this server." });
+        let pdf; try { pdf = await fill8190(blank, g); } catch (err) { log("PS Form 8190 failed: " + err.message); return send(res, 500, { code: "unavailable", message: "The form couldn't be filled." }); }
+        res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": pdf.length, "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="PS Form 8190.pdf"' });
+        return res.end(pdf);
+      }
+
       // document store
       // With accounts, data/users/<id>/… belongs to that person alone; everything else is shared:
       // anyone signed in reads it, only admins change it.
@@ -608,7 +623,7 @@ export async function startServer({
 
       // files
       if (p === "/api/assets" && req.method === "POST") {
-        const owner = admin ? undefined : me.id;
+        const owner = acct && me && (!admin || req.headers["x-jcam-private"] === "1") ? me.id : undefined; // an admin's uploads are shared, except their own files (grievance attachments)
         if (owner && (await ownedBytes(owner)) + (+req.headers["content-length"] || 0) > USER_QUOTA) return send(res, 413, { code: "quota_exceeded", message: "You've used all the upload space this server allows each person. Delete some of your uploads first." });
         const buf = await readBody(req, LIMITS.upload);
         const id = crypto.randomBytes(16).toString("hex");

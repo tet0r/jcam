@@ -1,4 +1,5 @@
-import { TEMPLATES, TIME_LIMITS } from "./templates.js";
+import { TEMPLATES } from "./templates.js";
+import { deadlines as dlCalc, nextDeadline, statusFor, STEPS, OUTCOMES, STATUSES, DONE_STATUSES, dayKey, startsAtFormalA } from "./deadlines.js";
 import { parseJcam, editionTitleFromDoc } from "./parser.js";
 import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
 import { parseManual, secId } from "./manual-parser.js";
@@ -561,7 +562,8 @@ let gCur = LS.get("jcam.gCur", null);
 const tplOf = g => TEMPLATES.find(t => t.id === g.tpl) || TEMPLATES[TEMPLATES.length - 1];
 function newGrievance(tplId) {
   const t = TEMPLATES.find(x => x.id === tplId) || TEMPLATES[TEMPLATES.length - 1];
-  const g = { id: uid(), tpl: t.id, title: t.name, status: "Draft", created: Date.now(), grievant: "", craft: "", station: "", steward: "", supervisor: "", gnum: "", dIncident: "", dLearned: "", dInfA: "", dForA: "", issue: t.issue, facts: "", contentions: "", remedy: t.remedy.map((r, i) => `${i + 1}. ${r}`).join("\n"), docs: t.docs.map(d => ({ t: d, done: false })), cites: [], notes: "" };
+  const g = { id: uid(), tpl: t.id, title: t.name, status: "Draft", created: Date.now(), grievant: "", craft: "", station: "", steward: "", supervisor: "", gnum: "", dIncident: "", dLearned: "", dInfA: "", dForA: "", issue: t.issue, facts: "", contentions: "", remedy: t.remedy.map((r, i) => `${i + 1}. ${r}`).join("\n"), docs: t.docs.map(d => ({ t: d, done: false })), cites: [], log: [], files: [] };
+  if (gPrefs().auto) g.gnum = takeNumber();
   GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); track("grievance_new"); return g;
 }
 // ---- matching grievance starters to a passage ----
@@ -639,30 +641,29 @@ function pickGrievance(p) {
 }
 function openGrievance(id) { gCur = id; LS.set("jcam.gCur", gCur); if (location.hash !== "#grievances") location.hash = "grievances"; else renderGriev(); window.scrollTo(0, 0); }
 // Settled, Withdrawn and Closed grievances are complete: they move to their own list on the Grievances tab.
-const DONE_ST = ["Settled", "Withdrawn", "Closed"];
-const isDone = g => DONE_ST.includes(g.status);
+const isDone = g => DONE_STATUSES.includes(g.status);
 function setStatus(g, st) { const was = isDone(g); g.status = st; if (isDone(g) && !was) g.completed = Date.now(); if (!isDone(g)) delete g.completed; GRV.put(g); }
 function addCite(g, p) {
   if (g.cites.some(c => c.text === p.text)) return;
   g.cites.push({ src: p.src, edition: p.edition, chId: p.chId || "", lid: p.lid || "", bi: p.bi ?? null, ch: p.ch || "", pg: p.pg, ref: p.ref || "", kind: p.kind || "", text: p.text, ...(p.src === "m" ? { mk: p.mk, short: p.short, edDate: p.edDate || "" } : {}) });
   GRV.put(g);
 }
-function deadlines(g) {
-  const out = [];
-  const base = { learned: pDate(g.dLearned), infA: pDate(g.dInfA), forA: pDate(g.dForA) };
-  for (const l of TIME_LIMITS) {
-    const d = base[l.from]; if (!d) continue;
-    if (g.tpl === "safety" && l.id === "learned") continue;
-    const due = addDays(d, l.days), left = Math.round((due - today()) / 864e5);
-    out.push({ ...l, due, left });
-  }
-  if (g.tpl === "safety" && base.learned) { const due = addDays(base.learned, 14), left = Math.round((due - today()) / 864e5); out.unshift({ label: "File at Formal Step A (Art. 14.2)", ref: "14.2", note: "within 14 days of notifying the supervisor, if no corrective action was taken during the tour — put the notification date in “Date learned”", due, left }); }
-  return out;
+const deadlines = g => dlCalc(g, today());
+// The notes log replaced a single notes box: an old note becomes its first entry.
+function gMigrate(g) {
+  let ch = false;
+  if (!Array.isArray(g.log)) { g.log = []; ch = true; }
+  if (g.notes && g.notes.trim()) { g.log.push({ d: dayKey(new Date(g.created || Date.now())), t: g.notes.trim() }); ch = true; }
+  if ("notes" in g) { delete g.notes; ch = true; }
+  if (!Array.isArray(g.files)) { g.files = []; ch = true; }
+  if (ch) GRV.put(g);
 }
+const usDate = s => { const d = pDate(s); return d ? `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/${d.getFullYear()}` : ""; };
+const stepDates = g => STEPS.flatMap(s => s.dates.filter(([k]) => g[k]).map(([k, l]) => [`${s.name}: ${l}`, usDate(g[k])]).concat(g[s.out] ? [[`${s.name}: outcome`, g[s.out]]] : []));
 function assemble(g) {
   const L = [];
   L.push(`GRIEVANCE: ${g.title}`, "");
-  const meta = [["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Local grievance #", g.gnum], ["Date(s) of violation", g.dIncident], ["Date learned", g.dLearned], ["Informal Step A discussion", g.dInfA]].filter(x => x[1]);
+  const meta = [["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Local grievance #", g.gnum], ["Date(s) of violation", g.dIncident], ["Date learned", usDate(g.dLearned)], ...stepDates(g)].filter(x => x[1]);
   meta.forEach(([k, v]) => L.push(`${k}: ${v}`));
   L.push("", "ISSUE", g.issue || "", "", "FACTS", g.facts || "", "", "UNION CONTENTIONS", g.contentions || "");
   if (g.cites.length) {
@@ -678,7 +679,7 @@ const citeLabel = c => c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "
 const fileBase = t => (t || "grievance").replace(/[^\w -]+/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || "grievance";
 function grievanceDocx(g) { // the same write-up as assemble(), as a Word file
   const B = [{ type: "title", text: `Grievance: ${g.title}` }];
-  [["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Local grievance #", g.gnum], ["Date(s) of violation", g.dIncident], ["Date learned", g.dLearned], ["Informal Step A discussion", g.dInfA]]
+  [["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Local grievance #", g.gnum], ["Date(s) of violation", g.dIncident], ["Date learned", usDate(g.dLearned)], ...stepDates(g)]
     .filter(x => x[1]).forEach(([label, text]) => B.push({ type: "meta", label, text }));
   B.push({ type: "heading", text: "Issue" }, { type: "text", text: g.issue }, { type: "heading", text: "Facts" }, { type: "text", text: g.facts }, { type: "heading", text: "Union contentions" }, { type: "text", text: g.contentions });
   if (g.cites.length) { B.push({ type: "heading", text: "Contract provisions and JCAM / manual / LMOU references" }); g.cites.forEach(c => B.push({ type: "cite", text: citeLabel(c) }, { type: "quote", text: `“${c.text}”` })); }
@@ -727,7 +728,7 @@ function renderGriev(fromRemote) {
   const w = $("#gwrap");
   const list = GRV.all().sort((a, b) => b.updated - a.updated);
   if (fromRemote && w.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) { // keep the field being typed in
-    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list.filter(g => !isDone(g))); const dn = $("#gdone"); if (dn) dn.innerHTML = gDoneHtml(list); return;
+    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list.filter(g => !isDone(g))); const dn = $("#gdone"); if (dn) dn.innerHTML = gDoneHtml(list); const du = $("#gdue"); if (du) du.innerHTML = dueHtml(list); return;
   }
   if (gCur && !GRV.items.has(gCur)) gCur = null;
   const g = gCur ? GRV.items.get(gCur) : null;
@@ -735,27 +736,34 @@ function renderGriev(fromRemote) {
     const tplHtml = `<div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div>`;
     w.innerHTML = `<h2>Grievances</h2><p class="mute">Start a grievance from a starter, or from a basic template. Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
       <div class="grid2"><div>${SH ? startersHtml() + `<details class="tpls"><summary>Basic templates (${TEMPLATES.length}), with deadlines and checklists</summary>${tplHtml}</details>` : `<h3>New grievance</h3>${tplHtml}${startersHtml()}`}</div>
-      <div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div></div></div>`;
+      <div><div id="gdue">${dueHtml(list)}</div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div>
+        <div class="row" style="margin-top:14px">${S.downloads ? `<button class="btn sm" data-a="csv" title="Every grievance, open and completed, as a spreadsheet">Export spreadsheet</button><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button>` : ""}<button class="btn sm" data-a="gset">Grievance settings</button></div></div></div>`;
     return;
   }
+  gMigrate(g);
   const t = tplOf(g), dls = deadlines(g), pass = passagesFor(g);
-  w.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn sm" data-a="back">← All grievances</button><div class="row"><select data-f="status" aria-label="Status">${["Draft", "Informal A", "Formal A", "Step B", "Settled", "Withdrawn", "Closed"].map(s => `<option${g.status === s ? " selected" : ""}>${s}</option>`).join("")}</select>${isDone(g) ? `<button class="btn sm" data-a="reopen">Reopen</button>` : `<button class="btn sm" data-a="done">Mark completed</button>`}<button class="btn sm" data-a="del">Delete</button></div></div>
+  w.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn sm" data-a="back">← All grievances</button><div class="row"><select data-f="status" aria-label="Status">${STATUSES.map(s => `<option${g.status === s ? " selected" : ""}>${s}</option>`).join("")}</select>${isDone(g) ? `<button class="btn sm" data-a="reopen">Reopen</button>` : `<button class="btn sm" data-a="done">Mark completed</button>`}<button class="btn sm" data-a="del">Delete</button></div></div>
   ${isDone(g) ? `<p class="mute small" style="margin:0 0 10px">Completed${g.completed ? " " + new Date(g.completed).toLocaleDateString() : ""} (${esc(g.status)}). It's kept under Completed grievances on the Grievances tab.</p>` : ""}
   <input type="text" data-f="title" value="${esc(g.title)}" aria-label="Grievance title" style="width:100%;font:600 24px/1.2 'Source Serif 4',Georgia,serif;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:6px 0;margin-bottom:12px">
   <div class="grid2"><div>
-    <div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}${gField("Local grievance #", "gnum", g)}${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}${gField("Informal A discussion", "dInfA", g, "date")}${gField("Formal A decision", "dForA", g, "date")}</div>
+    <div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}<label>Local grievance #<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" data-f="gnum" value="${esc(g.gnum || "")}" style="flex:1;min-width:0">${!g.gnum && gPrefs().fmt ? `<button class="btn sm" data-a="num" title="Use the next number: ${esc(peekNumber())}">Next #</button>` : ""}</span></label>${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}</div>
     ${gArea("Issue statement", "issue", g, "Phrase it as a question", 4)}
     ${gArea("Facts", "facts", g, "Who, what, when, where — specific and provable", 7)}
     ${gArea("Union contentions", "contentions", g, "Why it violates the contract, citing the passages below", 9)}
     <div class="fld"><span>Cited passages <span class="mute small" style="font-weight:400">${g.cites.length} — add from the reader, Saved, or the suggestions</span></span>
       ${g.cites.map((c, i) => `<div class="pass"><div class="meta"><span>${esc(c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Art. " + c.ref + " · " : ""}p. ${c.pg}`)}</span><button class="btn sm" data-uncite="${i}">Remove</button></div>${esc(c.text.length > 500 ? c.text.slice(0, 500) + "…" : c.text)}</div>`).join("") || `<div class="empty" style="padding:14px">No passages cited yet.</div>`}</div>
     ${gArea("Remedy requested", "remedy", g, "One per line", 5)}
-    ${gArea("Private notes (not in the write-up)", "notes", g, "", 3)}
+    <div class="fld"><span>Notes log <span class="mute small" style="font-weight:400">private: not in the write-up</span></span>
+      <div class="row" style="flex-wrap:nowrap;gap:6px"><input type="date" id="logd" value="${dayKey(new Date())}" aria-label="Date of the note" style="width:auto"><input type="text" id="lognew" placeholder="What happened? e.g. Asked for the clock rings; supervisor said Friday" style="flex:1;min-width:0"><button class="btn sm" data-a="log">Add</button></div>
+      <div id="glog">${logHtml(g)}</div></div>
     <h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
-    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button></div>
+    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button>${SH && S.downloads ? `<button class="btn" data-a="f8190" title="The USPS-NALC Joint Step A Grievance Form, filled in from this grievance">PS Form 8190</button>` : ""}</div>
   </div>
   <aside class="side">
-    <div class="card"><h3 style="margin-top:0">Time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div><p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
+    <div class="card"><h3 style="margin-top:0">Steps and time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div>
+      <div id="gsteps">${stepsHtml(g)}</div>
+      <p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
+    ${S.assets && SH ? `<div class="card"><h3 style="margin-top:0">Files</h3><p class="mute small" style="margin-top:0">Statements, management's replies, photos. Only you can open them${SH.health && SH.health.flavor !== "desktop" ? ", and they're stored encrypted" : ""}.</p><div id="gfiles">${filesHtml(g)}</div><label class="btn sm" style="cursor:pointer;margin-top:8px">Attach files<input type="file" id="gfile" multiple hidden></label></div>` : ""}
     <div class="card"><h3 style="margin-top:0">Draft with Claude</h3><p class="small mute">Claude reads your facts, the passages you cited, and searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p><button class="btn pri" data-a="ai" ${S.sample ? "" : "disabled"}>Suggest a draft</button>${S.sample ? "" : `<p class="small mute">${SH ? `Add an Anthropic API key in <a href="#settings">Settings</a> to turn this on.` : "Available when this page is opened from Claude."}</p>`}</div>
     <div class="card"><h3 style="margin-top:0">${esc(t.name)}</h3><b class="small">Facts to pin down</b><ul class="small" style="padding-left:18px;margin:6px 0 12px">${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
       <b class="small">Documents (check the ones you have)</b>${g.docs.map((d, i) => `<label class="chk"><input type="checkbox" data-doc="${i}"${d.done ? " checked" : ""}><span>${esc(d.t)}</span></label>`).join("")}
@@ -765,7 +773,18 @@ function renderGriev(fromRemote) {
   w._pass = pass;
 }
 const gRow = (g, inner) => `<div class="grow"><button class="gitem${g.id === gCur ? " on" : ""}" data-g="${esc(g.id)}">${inner}</button><button class="btn sm" data-ren="${esc(g.id)}" aria-label="Rename ${esc(g.title)}">Rename</button></div>`;
-function gListHtml(list) { return list.length ? list.map(g => gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.updated).toLocaleDateString()}</span>`)).join("") : `<div class="empty">No open grievances.</div>`; }
+function gListHtml(list) { return list.length ? list.map(g => { const n = nextDeadline(g, today()); return gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.updated).toLocaleDateString()}</span>${n ? `<span class="small gnext${n.left < 0 ? " late" : ""}">Next: ${esc(n.label)} · ${fDate(n.due)} · ${leftTxt(n.left)}</span>` : ""}`); }).join("") : `<div class="empty">No open grievances.</div>`; }
+// Every deadline still to meet on an open grievance that is past or within the next 7 days
+function dueSoon(list) {
+  const out = [];
+  for (const g of list) if (!isDone(g)) for (const d of deadlines(g)) if (!d.met && d.left <= 7) out.push({ g, d });
+  return out.sort((a, b) => a.d.due - b.d.due);
+}
+function dueHtml(list) {
+  const due = dueSoon(list); if (!list.some(g => !isDone(g))) return "";
+  const late = due.filter(x => x.d.left < 0).length;
+  return `<div class="card due"><h3 style="margin-top:0">Due this week${late ? ` <span class="tag late">${late} overdue</span>` : ""}</h3>${due.length ? `<div class="dl">${due.map(({ g, d }) => `<button class="${d.left < 0 ? "late" : ""}" data-g="${esc(g.id)}"><span><b>${esc(g.title)}</b>${g.gnum ? ` <span class="mute small">${esc(g.gnum)}</span>` : ""}<br><span class="small">${esc(d.label)}</span></span><strong>${fDate(d.due)}</strong><span class="left">${leftTxt(d.left)}</span></button>`).join("")}</div>` : `<p class="mute small" style="margin:0">Nothing due in the next 7 days. Deadlines appear here once a grievance has its dates filled in.</p>`}</div>`;
+}
 function renameGrievance(id) {
   const g = GRV.items.get(id); if (!g) return;
   modal(`<h3>Rename grievance</h3><form id="renf"><input type="text" id="rent" value="${esc(g.title)}" aria-label="Grievance title" maxlength="200" style="width:100%" autofocus><div class="row" style="margin-top:12px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-close>Cancel</button></div></form>`, c => {
@@ -781,21 +800,62 @@ function gDoneHtml(list) {
   return `<h3>Completed grievances <span class="mute small" style="font-weight:400">${done.length}</span></h3>${done.length > 5 ? `<input type="search" id="gdq" placeholder="Search completed grievances" value="${esc(gDoneQ)}" style="width:100%;margin-bottom:8px">` : ""}
     <div class="list" id="gdlist">${hits.map(g => gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.completed || g.updated).toLocaleDateString()}</span>`)).join("") || `<div class="empty">No completed grievances match.</div>`}</div>`;
 }
-function dlHtml(dls) { return dls.length ? dls.map(d => `<div class="${d.left < 0 ? "late" : ""}"><span><b>${esc(d.label)}</b></span><strong>${fDate(d.due)}</strong><span class="left">${d.left < 0 ? `${-d.left} day${d.left === -1 ? "" : "s"} past` : d.left === 0 ? "Due today" : `${d.left} day${d.left === 1 ? "" : "s"} left`}</span><span class="mute small note">${esc(d.note)}</span></div>`).join("") : `<p class="mute small" style="margin:0">Enter the date learned to see the deadline.</p>`; }
+const leftTxt = n => n < 0 ? `${-n} day${n === -1 ? "" : "s"} past` : n === 0 ? "Due today" : `${n} day${n === 1 ? "" : "s"} left`;
+function dlHtml(dls) {
+  if (!dls.length) return `<p class="mute small" style="margin:0">Enter the date learned to see the deadlines.</p>`;
+  return dls.map(d => d.met ? `<div class="met"><span><b>${esc(d.label)}</b></span><strong>${fDate(d.due)}</strong><span class="left">✓ Done ${esc(fDate(d.metOn))}</span></div>`
+    : `<div class="${d.left < 0 ? "late" : ""}"><span><b>${esc(d.label)}</b></span><strong>${fDate(d.due)}</strong><span class="left">${leftTxt(d.left)}</span><span class="mute small note">${esc(d.note)}</span></div>`).join("");
+}
+// The dates and outcome of each step; filling a date moves the status along.
+function stepsHtml(g) {
+  const fa = startsAtFormalA(g);
+  return `${g.tpl === "safety" ? "" : `<label class="chk"><input type="checkbox" data-sf${g.startFormal ? " checked" : ""}><span>Filed directly at Formal Step A (Articles 2 and 14)</span></label>`}` +
+    (() => { // the steps reached so far and the next one; later ones fold away
+      const steps = STEPS.filter(s => !(fa && s.id === "infA")), used = s => s.dates.some(([k]) => g[k]) || !!g[s.out];
+      const last = steps.reduce((m, s, i) => used(s) ? i : m, -1), html = s => `<fieldset class="gstep"><legend>${esc(s.name)}</legend>
+      ${s.dates.map(([k, l]) => `<label>${esc(l)}<input type="date" data-f="${k}" value="${esc(g[k] || "")}"></label>`).join("")}
+      <label>Outcome<select data-f="${s.out}">${OUTCOMES[s.id].map(o => `<option value="${esc(o)}"${(g[s.out] || "") === o ? " selected" : ""}>${o || "—"}</option>`).join("")}</select></label></fieldset>`;
+      const now = steps.slice(0, last + 2), later = steps.slice(last + 2);
+      return now.map(html).join("") + (later.length ? `<details class="later"><summary class="small">Later steps: ${later.map(s => esc(s.name)).join(", ")}</summary>${later.map(html).join("")}</details>` : "");
+    })() +
+    `<fieldset class="gstep"><legend>Remands</legend>${(g.remands || []).map((r, i) => `<div class="logi"><span><b>${esc(usDate(r.d))}</b> to ${esc(r.to)}${r.t ? " · " + esc(r.t) : ""}</span><button class="btn sm" data-unremand="${i}" aria-label="Remove remand">×</button></div>`).join("") || `<p class="mute small" style="margin:0">None.</p>`}
+      <div class="row" style="gap:6px;margin-top:6px"><input type="date" id="remd" aria-label="Remand date" style="width:auto"><select id="remto" aria-label="Remanded to"><option>Formal Step A</option><option>Informal Step A</option></select><input type="text" id="remt" placeholder="Note" style="flex:1;min-width:80px"><button class="btn sm" data-a="remand">Add</button></div>
+      <p class="mute small" style="margin:6px 0 0">Check the remand for its own time limits, then enter the new dates above.</p></fieldset>`;
+}
+function logHtml(g) {
+  const L = (g.log || []).map((e, i) => ({ ...e, i })).sort((a, b) => (b.d || "").localeCompare(a.d || "") || b.i - a.i);
+  return L.length ? L.map(e => `<div class="logi"><span><b>${esc(usDate(e.d) || "—")}</b> ${esc(e.t)}</span><button class="btn sm" data-unlog="${e.i}" aria-label="Delete note">×</button></div>`).join("") : `<p class="mute small" style="margin:6px 0 0">No notes yet.</p>`;
+}
+function filesHtml(g) {
+  return (g.files || []).length ? `<div class="list">${g.files.map((f, i) => `<div class="logi"><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="mute small">${fmtSize(f.size || 0)}</span><button class="btn sm" data-unfile="${i}" aria-label="Delete ${esc(f.name)}">×</button></div>`).join("")}</div>` : `<p class="mute small" style="margin:0">No files yet.</p>`;
+}
+// ---- automatic grievance numbers: a format like {YYYY}-{NNN}, kept with your account ----
+const GPREF = privateList("gprefs", () => { if (view === "griev" && !gCur) renderGriev(); });
+const gPrefs = () => GPREF.items.get("prefs") || { id: "prefs", fmt: "", auto: false, next: 1, year: new Date().getFullYear(), branch: "" };
+const fmtNumber = (fmt, n, y) => fmt.replace(/\{YYYY\}/g, y).replace(/\{YY\}/g, String(y).slice(2)).replace(/\{(N+)\}/g, (m, ns) => String(n).padStart(ns.length, "0"));
+function numberState() { const p = gPrefs(), y = new Date().getFullYear(); return /\{YY(YY)?\}/.test(p.fmt) && p.year !== y ? { ...p, year: y, next: 1 } : p; } // a new year starts over at 1
+const peekNumber = () => { const p = numberState(); return p.fmt ? fmtNumber(p.fmt, p.next, p.year) : ""; };
+function takeNumber() { const p = numberState(); if (!p.fmt) return ""; const used = new Set(GRV.all().map(g => g.gnum)); let n = p.next, v; while (used.has(v = fmtNumber(p.fmt, n, p.year)) && n < p.next + 5000) n++; GPREF.put({ ...p, next: n + 1 }); return v; }
 $("#gwrap").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.tpl) { newGrievance(b.dataset.tpl); renderGriev(); return; }
   if (b.dataset.st) { openStarter(b.dataset.st); return; }
   if (b.dataset.ren) { renameGrievance(b.dataset.ren); return; }
-  if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); return; }
+  if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); window.scrollTo(0, 0); return; }
+  if (b.dataset.a === "csv") { exportCsv(); return; }
+  if (b.dataset.a === "ics") { exportIcs(); return; }
+  if (b.dataset.a === "gset") { grievSettings(); return; }
   const g = GRV.items.get(gCur); if (!g) return;
   if (b.dataset.cite != null) { addCite(g, $("#gwrap")._pass[+b.dataset.cite]); renderGriev(); toast("Cited"); return; }
   if (b.dataset.uncite != null) { g.cites.splice(+b.dataset.uncite, 1); GRV.put(g); renderGriev(); return; }
+  if (b.dataset.unlog != null) { g.log.splice(+b.dataset.unlog, 1); GRV.put(g); $("#glog").innerHTML = logHtml(g); return; }
+  if (b.dataset.unremand != null) { g.remands.splice(+b.dataset.unremand, 1); GRV.put(g); $("#gsteps").innerHTML = stepsHtml(g); return; }
+  if (b.dataset.unfile != null) { const f = g.files[+b.dataset.unfile]; modal(`<h3>Delete “${esc(f.name)}”?</h3><p>The file is removed from the server. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => { closeModal(); try { await S.assets.delete(f.id); } catch (err) { if (err.code !== "not_found") { toast(err.message || "Not deleted"); return; } } g.files = g.files.filter(x => x.id !== f.id); GRV.put(g); $("#gfiles").innerHTML = filesHtml(g); }); return; }
   const a = b.dataset.a;
   if (a === "back") { gCur = null; LS.set("jcam.gCur", null); renderGriev(); }
   if (a === "done") { setStatus(g, "Closed"); renderGriev(); toast("Saved under Completed grievances"); }
   if (a === "reopen") { setStatus(g, "Draft"); renderGriev(); toast("Reopened"); }
-  if (a === "del") modal(`<h3>Delete “${esc(g.title)}”?</h3><p>This removes the draft from your account. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = () => { GRV.del(g.id); gCur = null; closeModal(); renderGriev(); });
+  if (a === "del") modal(`<h3>Delete “${esc(g.title)}”?</h3><p>This removes the grievance${(g.files || []).length ? ` and its ${g.files.length} attached file${g.files.length === 1 ? "" : "s"}` : ""} from your account. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = () => { for (const f of g.files || []) S.assets && S.assets.delete(f.id).catch(() => { }); GRV.del(g.id); gCur = null; closeModal(); renderGriev(); });
   if (a === "copy") copy(assemble(g));
   if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: fileBase(g.title) + ".txt", data: assemble(g) }); } catch (err) { toast("Download not saved"); } }
   if (a === "docx" && S.downloads) saveDocx(g.title, grievanceDocx(g));
@@ -805,11 +865,126 @@ $("#gwrap").addEventListener("click", async e => {
   }); }
   if (a === "adddoc") { const v = $("#newdoc").value.trim(); if (v) { g.docs.push({ t: v, done: true }); GRV.put(g); renderGriev(); } }
   if (a === "ai") aiDraft(g);
+  if (a === "log") { const inp = $("#lognew"), t = inp.value.trim(); if (!t) { inp.focus(); return; } g.log.push({ d: $("#logd").value || dayKey(new Date()), t: t.slice(0, 4000) }); GRV.put(g); inp.value = ""; $("#glog").innerHTML = logHtml(g); }
+  if (a === "remand") { const d = $("#remd").value; if (!d) { $("#remd").focus(); return; } (g.remands = g.remands || []).push({ d, to: $("#remto").value, t: $("#remt").value.trim().slice(0, 500) }); g.log.push({ d, t: `Remanded to ${$("#remto").value}` }); GRV.put(g); renderGriev(); }
+  if (a === "num") { g.gnum = takeNumber(); GRV.put(g); renderGriev(); }
+  if (a === "f8190") fill8190(g);
 });
+$("#gwrap").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "lognew") { e.preventDefault(); $('[data-a="log"]').click(); } });
+$("#gwrap").addEventListener("change", async e => {
+  const g = GRV.items.get(gCur); if (!g) return;
+  if (e.target.matches("[data-sf]")) { g.startFormal = e.target.checked; GRV.put(g); renderGriev(); return; }
+  if (e.target.id === "gfile") { const fs = [...e.target.files]; e.target.value = ""; await attachFiles(g, fs); return; }
+  const f = e.target.dataset.f; if (!f || f === "status") return;
+  if (/^d/.test(f) || /Out$/.test(f)) { // a step's date or outcome: move the status along, update the deadlines
+    const st = statusFor(g); if (st !== g.status) { g.status = st; GRV.put(g); const sel = $('[data-f="status"]'); if (sel) sel.value = st; }
+    const box = $("#gsteps"), shown = () => box.querySelectorAll(":scope > fieldset").length, n = shown(), tmp = document.createElement("div"); tmp.innerHTML = stepsHtml(g);
+    if (tmp.querySelectorAll(":scope > fieldset").length !== n) { box.innerHTML = tmp.innerHTML; const back = box.querySelector(`[data-f="${f}"]`); if (back) back.focus(); } // the next step opens
+    const outEnds = { infAOut: ["Resolved", "Withdrawn"], forAOut: ["Resolved", "Withdrawn"], stepBOut: ["Resolved", "Withdrawn"], arbOut: ["Sustained", "Partly sustained", "Denied", "Settled", "Withdrawn"] }[f];
+    if (outEnds && outEnds.includes(g[f]) && !isDone(g)) toast(`Outcome saved. If the case is finished, set its status to ${g[f] === "Withdrawn" ? "Withdrawn" : "Settled or Closed"}.`);
+  }
+});
+async function attachFiles(g, files) {
+  let n = 0;
+  for (const f of files) {
+    if (f.size > 25 * 1048576) { toast(`${f.name} is over 25 MB`); continue; }
+    try { const r = await S.assets.upload(f, { private: true }); track("griev_file"); g.files.push({ id: r.id, url: r.url, name: f.name || "file", size: f.size, type: f.type || "", at: Date.now() }); GRV.put(g); n++; $("#gfiles").innerHTML = filesHtml(g); }
+    catch (err) { toast(err.message || `${f.name} didn't upload`); }
+  }
+  if (n) { g.log.push({ d: dayKey(new Date()), t: `Attached ${n === 1 ? files.find(Boolean).name : n + " files"}` }); GRV.put(g); $("#glog").innerHTML = logHtml(g); toast(n === 1 ? "File attached" : `${n} files attached`); }
+}
+// The form asks for a few things the grievance doesn't hold; they're kept on the grievance for next time.
+function fill8190(g) {
+  const x = g.f8190 || {}, p = gPrefs();
+  const yn = (k, l) => `<label>${l}<select id="f8${k}"><option value="">—</option><option value="yes"${x[k] === "yes" ? " selected" : ""}>Yes</option><option value="no"${x[k] === "no" ? " selected" : ""}>No</option></select></label>`;
+  const inp = (k, l, v, ph = "") => `<label>${l}<input type="text" id="f8${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" maxlength="60"></label>`;
+  modal(`<h3>PS Form 8190</h3><p class="mute small">The Joint Step A form, filled in from this grievance: names, dates, issue, facts, your contentions and remedy. A few items aren't on the grievance; fill in what you know, or leave them blank and write them on the form.</p>
+    <div class="form">${inp("phone", "2. Grievant's phone", x.phone)}<label>3. Seniority date<input type="date" id="f8seniority" value="${esc(x.seniority || "")}"></label>
+      <label>4. Status<select id="f8status"><option value="">—</option>${["FT", "FTF", "PTR", "PTF", "CCA"].map(s => `<option${x.status === s ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+      ${inp("ein", "5. EIN", x.ein)}${inp("finance", "7. Finance no.", x.finance)}${inp("branch", "8. NALC branch no.", x.branch || p.branch)}${yn("mspb", "12a. Companion MSPB appeal?")}${yn("eeo", "12b. Companion EEO appeal?")}${inp("uspsNum", "14. USPS grievance no.", x.uspsNum)}</div>
+    <p class="mute small">The filled form stays editable in any PDF reader. Text too long for a box goes on a continuation sheet at the end. Signatures and management's part are left for the meeting.</p>
+    <div class="row" style="margin-top:10px"><button class="btn pri" data-go>Download the form</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    c.querySelector("[data-go]").onclick = () => {
+      const v = k => c.querySelector("#f8" + k).value.trim();
+      g.f8190 = Object.fromEntries(["phone", "seniority", "status", "ein", "finance", "branch", "mspb", "eeo", "uspsNum"].map(k => [k, v(k)]).filter(([, val]) => val));
+      GRV.put(g); if (g.f8190.branch && !p.branch) GPREF.put({ ...gPrefs(), branch: g.f8190.branch });
+      closeModal(); make8190(g);
+    };
+  });
+}
+// ---- exports: a spreadsheet of every grievance, and upcoming deadlines as calendar entries ----
+function exportCsv() {
+  const cols = [["Title", g => g.title], ["Status", g => g.status], ["Local grievance #", g => g.gnum], ["Grievant", g => g.grievant], ["Craft / status", g => g.craft], ["Installation / station", g => g.station], ["Steward", g => g.steward], ["Supervisor", g => g.supervisor],
+    ["Date(s) of violation", g => g.dIncident], ["Date learned", g => g.dLearned], ...STEPS.flatMap(s => s.dates.map(([k, l]) => [`${s.name}: ${l}`, g => g[k]]).concat([[`${s.name}: outcome`, g => g[s.out]]])),
+    ["Remands", g => (g.remands || []).map(r => `${r.d} to ${r.to}`).join("; ")], ["Next deadline", g => { const n = nextDeadline(g, today()); return n ? n.label : ""; }], ["Next deadline date", g => { const n = nextDeadline(g, today()); return n ? dayKey(n.due) : ""; }],
+    ["Issue", g => g.issue], ["Remedy", g => g.remedy], ["Files attached", g => (g.files || []).length || ""], ["Created", g => g.created ? dayKey(new Date(g.created)) : ""], ["Last changed", g => g.updated ? dayKey(new Date(g.updated)) : ""], ["Completed", g => g.completed ? dayKey(new Date(g.completed)) : ""]];
+  const cell = v => { let s = v == null ? "" : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }; // a leading = + - @ would run as a formula in Excel
+  const rows = GRV.all().sort((a, b) => (a.created || 0) - (b.created || 0)).map(g => cols.map(([, f]) => cell(f(g))).join(","));
+  if (!rows.length) { toast("No grievances to export"); return; }
+  track("griev_export");
+  S.downloads.save({ filename: `Grievances ${dayKey(new Date())}.csv`, data: new Blob(["\ufeff" + [cols.map(c => cell(c[0])).join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" }) }).catch(() => toast("Download not saved"));
+}
+function exportIcs() {
+  const ev = [], stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const tx = s => String(s || "").replace(/\\/g, "\\\\").replace(/[;,]/g, m => "\\" + m).replace(/\r?\n/g, "\\n");
+  const fold = l => { const out = []; while (l.length > 73) { out.push(l.slice(0, 73)); l = " " + l.slice(73); } out.push(l); return out.join("\r\n"); };
+  for (const g of GRV.all()) if (!isDone(g)) for (const d of deadlines(g)) {
+    if (d.met || d.left < -30) continue;
+    const day = dayKey(d.due).replace(/-/g, ""), next = dayKey(addDays(d.due, 1)).replace(/-/g, "");
+    ev.push(["BEGIN:VEVENT", `UID:${g.id}-${d.id}-${day}@steward-helper`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${next}`,
+      `SUMMARY:${tx(`${d.label}: ${g.title}${g.gnum ? " (" + g.gnum + ")" : ""}`)}`, `DESCRIPTION:${tx(`Last day, Article ${d.ref}: ${d.note}.`)}`, "TRANSP:TRANSPARENT",
+      "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${tx(d.label)}`, "TRIGGER:-PT16H", "END:VALARM", "END:VEVENT"].map(fold).join("\r\n"));
+  }
+  if (!ev.length) { toast("No upcoming deadlines to export"); return; }
+  track("griev_calendar");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Steward Helper//Grievance deadlines//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:Grievance deadlines", ...ev, "END:VCALENDAR"].join("\r\n") + "\r\n";
+  S.downloads.save({ filename: `Grievance deadlines ${dayKey(new Date())}.ics`, data: new Blob([ics], { type: "text/calendar;charset=utf-8" }) }).catch(() => toast("Download not saved"));
+  toast(`${ev.length} deadline${ev.length === 1 ? "" : "s"} exported. Open the file to add them to your calendar.`);
+}
+// ---- settings: grievance numbers, branch number, email reminders ----
+function grievSettings() {
+  const p = numberState(), mail = !!(SH && SH.health && SH.health.accounts && SH.health.mail);
+  modal(`<h3>Grievance settings</h3>
+    <h4 style="margin:12px 0 6px">Grievance numbers</h4>
+    <p class="mute small" style="margin-top:0">Use your branch's format. <code>{YYYY}</code> is the year, <code>{YY}</code> its last two digits, and <code>{NNN}</code> the number, padded to as many digits as there are N's. With a year in the format, numbering starts over at 1 each January.</p>
+    <div class="form"><label>Format<input type="text" id="gsfmt" value="${esc(p.fmt)}" placeholder="{YYYY}-{NNN}" maxlength="40"></label><label>Next number<input type="number" id="gsnext" min="1" max="99999" value="${esc(p.next)}"></label><label>NALC branch no.<input type="text" id="gsbranch" value="${esc(p.branch || "")}" maxlength="20"></label></div>
+    <p class="small" id="gsprev" style="margin:6px 0"></p>
+    <label class="chk"><input type="checkbox" id="gsauto"${p.auto ? " checked" : ""}><span>Number new grievances automatically</span></label>
+    <h4 style="margin:16px 0 6px">Email reminders</h4>
+    ${mail ? `<label class="chk"><input type="checkbox" id="gsremind"${p.remind ? " checked" : ""}><span>Email me before a grievance deadline</span></label>
+      <div class="row" style="gap:6px;margin:4px 0 0 26px"><select id="gsdays">${[1, 2, 3].map(n => `<option value="${n}"${(p.remindDays || 2) === n ? " selected" : ""}>${n} day${n === 1 ? "" : "s"} before</option>`).join("")}</select></div>
+      <p class="mute small">Sent to your account's email address in the morning. It gives only the due dates and a link to Steward Helper: never a grievance's title, names or details.</p>`
+    : `<p class="mute small" style="margin-top:0">${SH && SH.health && SH.health.accounts ? "Email isn't set up on this server yet, so reminders aren't available. Ask your admin." : "Available on a Steward Helper server with accounts and email."}</p>`}
+    <div class="row" style="margin-top:12px"><button class="btn pri" data-save>Save</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    const prev = () => { const f = c.querySelector("#gsfmt").value.trim(), n = Math.max(1, +c.querySelector("#gsnext").value || 1); c.querySelector("#gsprev").innerHTML = f ? /\{N+\}/.test(f) ? `Next number: <b>${esc(fmtNumber(f, n, new Date().getFullYear()))}</b>` : `<span style="color:var(--red)">Add {NNN} where the number goes.</span>` : `<span class="mute">No format: number grievances yourself.</span>`; };
+    c.querySelector("#gsfmt").oninput = prev; c.querySelector("#gsnext").oninput = prev; prev();
+    c.querySelector("[data-save]").onclick = () => {
+      const fmt = c.querySelector("#gsfmt").value.trim();
+      if (fmt && !/\{N+\}/.test(fmt)) { c.querySelector("#gsfmt").focus(); return; }
+      const r = c.querySelector("#gsremind");
+      GPREF.put({ ...p, id: "prefs", fmt, next: Math.max(1, Math.min(99999, Math.floor(+c.querySelector("#gsnext").value || 1))), year: new Date().getFullYear(), auto: !!fmt && c.querySelector("#gsauto").checked, branch: c.querySelector("#gsbranch").value.trim(),
+        ...(r ? { remind: r.checked, remindDays: +c.querySelector("#gsdays").value } : {}) });
+      closeModal(); toast("Settings saved"); renderGriev();
+    };
+  });
+}
+async function make8190(g) {
+  const b = $('[data-a="f8190"]'); if (b) { b.disabled = true; b.textContent = "Filling…"; }
+  try {
+    const cites = g.cites.length ? "\n\nContract provisions and references:\n" + g.cites.map(c => "- " + citeLabel(c)).join("\n") : "";
+    const docs = g.docs.filter(d => d.done).map(d => d.t), files = (g.files || []).map(f => f.name);
+    const body = { ...g, contentions: (g.contentions || "").trim() + cites, attachments: docs.length + files.length, log: undefined, cites: undefined, docs: undefined, files: undefined, branch: gPrefs().branch || "" };
+    const r = await shFetch("api/forms/8190", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || "The form couldn't be filled"); }
+    await S.downloads.save({ filename: `PS Form 8190 - ${fileBase(g.title)}.pdf`, data: await r.blob() });
+    track("form8190");
+  } catch (err) { toast(err.message || "The form couldn't be filled"); }
+  finally { if (b) { b.disabled = false; b.textContent = "PS Form 8190"; } }
+}
 $("#gwrap").addEventListener("input", e => {
   const g = GRV.items.get(gCur); if (!g) return;
   const f = e.target.dataset.f;
-  if (f) { g[f] = e.target.value; GRV.put(g, 900); if (/^d/.test(f)) $("#gdl").innerHTML = dlHtml(deadlines(g)); const o = $("#gout"); if (o) o.textContent = assemble(g); }
+  if (f) { g[f] = e.target.value; GRV.put(g, 900); if (/^d|Out$/.test(f)) $("#gdl").innerHTML = dlHtml(deadlines(g)); const o = $("#gout"); if (o) o.textContent = assemble(g); }
   if (e.target.dataset.doc != null) { g.docs[+e.target.dataset.doc].done = e.target.checked; GRV.put(g, 400); const o = $("#gout"); if (o) o.textContent = assemble(g); }
 });
 $("#gwrap").addEventListener("change", e => { if (e.target.id === "stfile") { uploadStarters(e.target.files); e.target.value = ""; } });
@@ -925,7 +1100,7 @@ function grievanceFromStarter(s) {
   const g = newGrievance("blank"), sec = starterSections(s.text || "");
   g.title = s.title; g.starter = s.id;
   for (const k of ["issue", "facts", "contentions", "remedy"]) if (sec[k]) g[k] = sec[k];
-  g.notes = `Started from grievance starter “${s.title}”. Change every fact and name to fit this case.`;
+  g.log.push({ d: dayKey(new Date()), t: `Started from grievance starter “${s.title}”. Change every fact and name to fit this case.` });
   GRV.put(g); return g;
 }
 function openStarter(id) {
@@ -1754,7 +1929,7 @@ async function restoreFile(file) {
   if (b && b.format === "jcam-personal") {
     let n = 0;
     const merge = (L, arr) => { for (const it of Array.isArray(arr) ? arr : []) { if (!it || typeof it.id !== "string") continue; const mine = L.items.get(it.id); if (!mine || (it.updated || 0) > (mine.updated || 0)) { L.put({ ...it }); n++; } } };
-    merge(GRV, b.griev); merge(SAVED, b.saved);
+    merge(GRV, b.griev); merge(SAVED, b.saved); merge(GPREF, b.gprefs);
     if (!S.db && !SH && b.lmous && Array.isArray(b.lmous.lmous)) { for (const l of b.lmous.lmous) if (l && typeof l.id === "string" && !lmous.some(x => x.id === l.id)) { lmous.push(l); lmouPages[l.id] = (b.lmous.lmouPages || {})[l.id] || []; n++; } lmouLocalSave(); rebuildLmouDocs(); }
     refreshSavedKeys(); toast(n ? `Imported ${n} item${n === 1 ? "" : "s"}` : "Nothing new to import"); return;
   }
@@ -1780,7 +1955,7 @@ $("#v-ed").addEventListener("click", async e => {
     });
   }
   if (b.dataset.a === "mydown") {
-    const data = { format: "jcam-personal", version: 1, created: Date.now(), griev: GRV.all(), saved: SAVED.all(), ...(S.db || SH ? {} : { lmous: { lmous, lmouPages } }) };
+    const data = { format: "jcam-personal", version: 1, created: Date.now(), griev: GRV.all(), saved: SAVED.all(), gprefs: GPREF.all(), ...(S.db || SH ? {} : { lmous: { lmous, lmouPages } }) };
     saveFile(`jcam-my-data-${day}.json`, JSON.stringify(data, null, 1));
   }
 });
@@ -1999,7 +2174,7 @@ async function connect(local) {
     S.db = db;
     if (S.uid) {
       const base = db.doc("data/users/" + S.uid + "/lists");
-      GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved"));
+      GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved")); GPREF.attach(base.collection("gprefs"));
     }
     lmouCloudAttach(); startersAttach(); formsAttach();
     let manFirst = true; // manuals added or removed elsewhere show up here

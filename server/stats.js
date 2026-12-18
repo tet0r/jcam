@@ -9,6 +9,7 @@ import path from "node:path";
 export const PAGE_EVENTS = new Set([
   "view:read", "view:search", "view:saved", "view:griev", "view:lmou", "view:forms", "view:man", "view:res", "view:ed", "view:help",
   "search", "passage_saved", "grievance_new", "docx_export", "lmou_upload", "form_upload",
+  "form8190", "griev_file", "griev_export", "griev_calendar",
 ]);
 const KEEP_DAYS = 400;
 // Days follow the server's clock (set TZ in the container to count by your own time zone).

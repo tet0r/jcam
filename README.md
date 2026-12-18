@@ -54,11 +54,17 @@ The app shows a notice when a new version is out.
 - **Search**: search for words or "exact phrases", or jump straight to `8.5.G` or `p. 8-4`.
 - **Grievances**:
   - 88 NALC grievance starters are included (Word files in [starters/](starters)). Open one to read it, or start a grievance with its issue, facts, contentions and remedy filled in. You can download or delete them, and upload your own.
-  - 14 basic templates, each with Article 15 deadlines, a facts checklist and an information-request letter.
-  - Download the finished write-up as .docx or .txt.
+  - 14 basic templates, each with a facts checklist and an information-request letter.
+  - A date and outcome for each step (Informal Step A, Formal Step A, Step B, arbitration, remands). Every Article 15 time limit is worked out from the real dates, and the status follows them.
+  - **Due this week**: every open grievance's deadlines in the next 7 days, overdue ones flagged.
+  - A dated notes log, and files attached to each grievance (statements, management's replies, photos), private to the person who attached them.
+  - Grievance numbers in your branch's format (e.g. 2026-014), given automatically if you like.
+  - Download the finished write-up as .docx or .txt, or fill in **PS Form 8190** (the Joint Step A form) from it.
+  - Export every grievance as a spreadsheet (CSV), and the upcoming deadlines as calendar entries (.ics) for a phone.
+  - On a server with accounts and email, opt-in email reminders a day or two before a deadline. They carry only the dates and a link.
   - Completed grievances are kept in their own list.
 - **Manuals and local MOUs**: add the ELM, M-39 and M-41, or upload your LMOU PDFs. Each one is shown just as it is, and any selectable text shows up in Search.
-- **Forms**: blank PS forms (1571, 1767, 3189, 3971, 3996, 4056) and a TACS hours-code list are included. Upload the other PDF and Word forms you use often (RFIs, steward time requests) and sort them into categories. PDFs open in the browser; Word files download.
+- **Forms**: blank PS forms (1571, 1767, 3189, 3971, 3996, 4056, 8190) and a TACS hours-code list are included. Upload the other PDF and Word forms you use often (RFIs, steward time requests) and sort them into categories. PDFs open in the browser; Word files download.
 - **Resources**: NALC's [Materials Reference System](https://nalc.org/workplace-issues/resources/materials-reference-system) (every M-document with its summary, and the MRS index by topic) and the steward material collected by [From A to Arbitration](https://fromatoarbitration.com/). Search includes the MRS summaries and, on a server, NALC's own search of the text inside the M-documents. M- and C-numbers in the JCAM open NALC's copy.
 - **Backups**: download everything as one file and restore it anywhere. Daily automatic snapshots.
 - **New JCAM editions**: load a new year's JCAM in Settings. It shows what changed, and your saved citations carry over.

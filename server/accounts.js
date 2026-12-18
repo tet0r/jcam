@@ -115,6 +115,15 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
 
   return {
     needSetup, announceSetup, userFor, pub, mailReady,
+    // Deadline reminders (see reminders.js): who can get one, and the email itself. It carries no grievance details.
+    reminderIds: () => users().filter(u => u.verified && !u.disabled).map(u => u.id),
+    async remind(id, dates) {
+      const u = store.users[id]; if (!u || !u.verified || u.disabled) return false;
+      const base = settings.siteUrl.replace(/\/+$/, ""), n = dates.length;
+      await send(u.email, n === 1 ? "A grievance deadline is coming up" : `${n} grievance deadlines are coming up`,
+        `${hello(u)}${n === 1 ? "One of your grievances has a deadline" : `${n} of your grievance deadlines are`} coming up:\n\n${dates.map(d => "- " + d).join("\n")}\n\nOpen Steward Helper to see which:\n\n${base}/#grievances\n\nYou get these because you turned on deadline reminders on the Grievances tab. Turn them off there.\n`);
+      return true;
+    },
     signupsOpen: () => !!settings.signups && mailReady(),
     cookieName: "jcam_s",
 

@@ -118,8 +118,8 @@ export function makeCaps(health) {
       ? { id: async () => health.user.id, canEdit: async () => health.user.role === "admin", isOwner: async () => health.user.role === "admin", can: async () => health.user.role === "admin" }
       : { id: async () => "local", canEdit: async () => true, isOwner: async () => true, can: async () => true },
     assets: {
-      upload: async blob => {
-        const r = await shFetch("api/assets", { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream", "X-Filename": enc(blob.name || "") }, body: blob });
+      upload: async (blob, opts = {}) => { // opts.private: kept as the uploader's own file, even for an admin
+        const r = await shFetch("api/assets", { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream", "X-Filename": enc(blob.name || ""), ...(opts.private ? { "X-JCAM-Private": "1" } : {}) }, body: blob });
         if (!r.ok) { const j = await r.json().catch(() => ({})); throw { code: j.code || "unavailable", message: j.message || "Upload failed" }; }
         return r.json();
       },

@@ -117,8 +117,5 @@ export const TEMPLATES = [
   }
 ];
 
-export const TIME_LIMITS = [
-  { id: "learned", label: "Informal Step A discussion", from: "learned", days: 14, ref: "15.2", note: "within 14 days of when the employee or union first learned (or reasonably should have learned) of the cause" },
-  { id: "infA", label: "Appeal to Formal Step A", from: "infA", days: 7, ref: "15.2", note: "within 7 days of the Informal Step A discussion" },
-  { id: "forA", label: "Appeal impasse to Step B", from: "forA", days: 7, ref: "15.2", note: "within 7 days of the Formal Step A decision" }
-];
+// Article 15 time limits are worked out in deadlines.js.
+

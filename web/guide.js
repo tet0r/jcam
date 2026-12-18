@@ -70,31 +70,43 @@ export function guideTopics(c) {
     <p>You can also press <b>+ Grievance</b> on any paragraph while reading or searching. It suggests starters that match the passage and cites it for you.</p>
     <h3>2. Fill in the details</h3>
     <ul>
-      <li><b>Grievant, craft, station, steward, supervisor, local grievance #</b>: the basics for the form.</li>
+      <li><b>Grievant, craft, station, steward, supervisor, local grievance #</b>: the basics for the form. If your branch numbers grievances a set way, see <b>Grievance numbers</b> below.</li>
       <li><b>Facts</b>: who, what, when, where. Keep them specific and provable.</li>
       <li><b>Issue statement</b>: phrase it as a question (“Did management violate Article 8 when…”).</li>
       <li><b>Union contentions</b> and <b>Remedy requested</b>: one per line.</li>
-      <li><b>Private notes</b>: for you only. They are never put in the write-up.</li>
+      <li><b>Notes log</b>: a dated note for each thing that happens (“Asked for the clock rings; supervisor said Friday”). Newest first, for you only, never put in the write-up.</li>
     </ul>
-    <h3>3. Watch the deadlines</h3>
-    <p>Enter the <b>date learned</b> and the box on the right counts the Article 15 time limits:</p>
+    <h3>3. Steps and deadlines</h3>
+    <p>Enter the <b>date learned</b>, then the date of each step as it happens: the Informal Step A discussion, when management received the Formal Step A appeal, the meeting and the decision, when Step B received it and its decision. Give each step its <b>outcome</b>. The box on the right works out every Article 15 time limit from the real dates, ticks off the ones you met, and the status moves along by itself.</p>
     <table class="gtab">
       <tr><th>Informal Step A</th><td>within 14 days of when the grievant or union first learned (or should have learned) of it</td></tr>
-      <tr><th>Formal Step A</th><td>appeal within 7 days of the Informal Step A discussion</td></tr>
-      <tr><th>Step B</th><td>appeal within 7 days of the Formal Step A decision</td></tr>
+      <tr><th>Appeal to Formal Step A</th><td>within 7 days of the Informal Step A discussion</td></tr>
+      <tr><th>Formal Step A meeting</th><td>within 7 days of management receiving the appeal, unless both sides agree to a later date</td></tr>
+      <tr><th>Appeal to Step B</th><td>within 7 days of the Formal Step A decision</td></tr>
+      <tr><th>Step B decision</th><td>within 14 days of Step B receiving the appeal</td></tr>
     </table>
-    <p>Days are calendar days, and day one is the day after the event. Check your LMOU and any extension you agreed in writing.</p>
+    <p>Grievances under Articles 2 and 14 start at Formal Step A: tick <b>Filed directly at Formal Step A</b>. A <b>remand</b> goes under Remands with its date; enter the new step dates once it's back. Days are calendar days, and day one is the day after the event. Check your LMOU and any extension you agreed in writing.</p>
+    <p><b>Due this week</b>, at the top of the Grievances tab, lists every deadline of your open grievances in the next 7 days, with overdue ones in red. Each open grievance also shows its next deadline.</p>
     <h3>4. Build the file</h3>
     <ul>
       <li><b>Documents</b>: tick each one as you get it. Add your own with <b>Add a document</b>.</li>
       <li><b>Cited passages</b>: everything you've added with + Grievance, ready to quote.</li>
       <li><b>Information request</b>: writes a request for the documents still on your list. Copy it, or download it as Word.</li>
+      ${c.server ? `<li><b>Files</b>: attach statements, management's replies and photos to the grievance. Only you can open them${c.accounts ? ", and they're stored encrypted" : ""}.</li>` : ""}
     </ul>
     <h3>5. The write-up</h3>
     <p>The <b>Write-up</b> puts it all together. <b>Copy write-up</b>, or download it as <b>.docx</b> (Word) or <b>.txt</b>. Keep a dated copy for your file.</p>
+    ${c.server ? `<p><b>PS Form 8190</b> fills in the USPS-NALC Joint Step A Grievance Form from the grievance: names, dates, issue, facts, your contentions and the remedy. It asks for a few things the grievance doesn't hold (phone, seniority date, EIN and so on). The form stays editable in any PDF reader, and anything too long for its box goes on a continuation sheet at the end.</p>` : ""}
     ${c.ai ? `<h3>Draft with Claude</h3><p><b>Suggest a draft</b> reads your facts and cited passages, searches the JCAM, and suggests an issue statement, contentions and remedy. It's a starting point: <b>check every line against your facts</b> before you use it.</p>` : ""}
     <h3>6. Track it to the end</h3>
-    <p>Set the <b>status</b> as it moves: Draft, Informal A, Formal A, Step B. When it's settled, withdrawn or closed, choose that status or press <b>Mark completed</b>. It moves to <b>Completed grievances</b>, where you can search it later or <b>Reopen</b> it.</p>
+    <p>The <b>status</b> follows the step dates you enter, or set it yourself: Draft, Informal A, Formal A, Step B, Arbitration. When it's settled, withdrawn or closed, choose that status or press <b>Mark completed</b>. It moves to <b>Completed grievances</b>, where you can search it later or <b>Reopen</b> it.</p>
+    <h3>Grievance settings</h3>
+    <ul>
+      <li><b>Grievance numbers</b>: set your branch's format, like <code>{YYYY}-{NNN}</code> for 2026-014, and the next number. New grievances can get the next number automatically, or press <b>Next #</b> on one.</li>
+      ${c.accounts ? `<li><b>Email reminders</b>: an email a day or two before a deadline, if your server has email set up. It gives only the due dates and a link, never a grievance's title, names or details.</li>` : ""}
+    </ul>
+    <h3>Export</h3>
+    <p><b>Export spreadsheet</b> saves every grievance, with its steps, outcomes and next deadline, as a file Excel or Google Sheets opens. <b>Export deadlines to calendar</b> saves the upcoming deadlines as calendar entries: open the file on your phone or computer to add them, each with an alert the morning before. Export again after dates change.</p>
     ${tip(`Your grievances are private to you${c.server ? ", and stored encrypted on the server" : ""}. Leave out details you don't need, especially health information.`)}`);
 
   add("lmou", "Local MOUs", `
@@ -144,7 +156,7 @@ export function guideTopics(c) {
     <ul>
       <li><b>Appearance</b>: light, dark, or follow your device.</li>
       <li><b>JCAM edition</b>: which edition you read, and newer ones when they come out.</li>
-      ${c.accounts ? `<li><b>Download my data</b>: saves your grievances and saved passages to a file. <b>Import a file</b> brings them back.</li>` : `<li><b>Backup</b>: download a full backup, restore one from a file, or take a snapshot now. Snapshots of the text are also taken automatically every day.</li>`}
+      ${c.accounts ? `<li><b>Download my data</b>: saves your grievances, saved passages and grievance settings to a file. <b>Import a file</b> brings them back. Files attached to grievances aren't in it: open and save any you need to keep.</li>` : `<li><b>Backup</b>: download a full backup, restore one from a file, or take a snapshot now. Snapshots of the text are also taken automatically every day.</li>`}
       ${c.desktop ? `<li>Everything is stored on this computer. The portable version keeps its data in a folder next to the program, so it can live on a USB stick.</li>` : ""}
     </ul>`);
 

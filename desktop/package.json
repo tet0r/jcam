@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
@@ -23,7 +24,12 @@
   "build": {
     "appId": "io.github.tet0r.jcamreader",
     "productName": "Steward Helper",
-    "files": ["main.cjs", "app/**", "node_modules/**", "package.json"],
+    "files": [
+      "main.cjs",
+      "app/**",
+      "node_modules/**",
+      "package.json"
+    ],
     "electronFuses": {
       "runAsNode": false,
       "enableCookieEncryption": true,
@@ -33,10 +39,32 @@
       "onlyLoadAppFromAsar": true,
       "grantFileProtocolExtraPrivileges": false
     },
-    "win": { "target": ["portable", "nsis"] },
-    "portable": { "artifactName": "Steward-Helper-${version}-portable.exe" },
-    "nsis": { "artifactName": "Steward-Helper-${version}-setup.exe", "oneClick": false, "allowToChangeInstallationDirectory": true },
-    "linux": { "target": ["AppImage"], "category": "Office" },
-    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity" }
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "portable": {
+      "artifactName": "Steward-Helper-${version}-portable.exe"
+    },
+    "nsis": {
+      "artifactName": "Steward-Helper-${version}-setup.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity"
+    }
   }
 }

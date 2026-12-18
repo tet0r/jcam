@@ -7,6 +7,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { pipeline } from "node:stream";
 import { createRequire } from "node:module";
 import Anthropic from "@anthropic-ai/sdk";
 import { COLLECTIONS, SOURCE, parseCollection } from "./resources.js";
@@ -68,11 +69,35 @@ export async function startServer({
   const pdfjsDir = path.dirname(require.resolve("pdfjs-dist/package.json"));
   const LIB = { "pdf.min.js": path.join(pdfjsDir, "build", "pdf.min.mjs"), "pdf.worker.min.js": path.join(pdfjsDir, "build", "pdf.worker.min.mjs") };
 
+  // Replace a file in one step (write a copy, then rename), so a crash never leaves it half written.
+  const writeAtomic = async (file, data) => { const tmp = file + ".tmp"; await fsp.writeFile(tmp, data, { mode: 0o600 }); await fsp.rename(tmp, file); };
+
+  // ---- encryption at rest (server only; see vault.js): each person's data with their own key ----
+  const vault = flavor !== "desktop" && !token ? await (await import("./vault.js")).openVault({ dataDir, log }) : null;
+  const sealDocs = d => vault ? vault.sealAll(d) : d;   // as stored on disk
+  const openDocs = d => vault ? vault.openAll(d) : d;   // as used in memory
+
   // ---- settings (API key kept server-side; never sent to the browser or put in backups) ----
+  // On the server the API key and the SMTP password are stored encrypted.
   const settingsFile = path.join(dataDir, "settings.json");
   let settings = {};
   try { settings = JSON.parse(await fsp.readFile(settingsFile, "utf8")); } catch { }
-  const saveSettings = async () => { await fsp.writeFile(settingsFile, JSON.stringify(settings, null, 1), { mode: 0o600 }); await fsp.chmod(settingsFile, 0o600).catch(() => { }); };
+  const SECRET = { apiKey: "settings:apiKey", smtp: "settings:smtpPass" };
+  let plainSecrets = false;
+  if (vault) {
+    if (typeof settings.apiKey === "string") { plainSecrets ||= !settings.apiKey.startsWith("enc:"); settings.apiKey = vault.openText(undefined, SECRET.apiKey, settings.apiKey) || undefined; }
+    if (settings.smtp && typeof settings.smtp.pass === "string" && settings.smtp.pass) { plainSecrets ||= !settings.smtp.pass.startsWith("enc:"); settings.smtp.pass = vault.openText(undefined, SECRET.smtp, settings.smtp.pass); }
+  }
+  const saveSettings = async () => {
+    let out = settings;
+    if (vault) {
+      out = { ...settings };
+      if (out.apiKey) out.apiKey = vault.sealText(undefined, SECRET.apiKey, out.apiKey);
+      if (out.smtp && out.smtp.pass) out.smtp = { ...out.smtp, pass: vault.sealText(undefined, SECRET.smtp, out.smtp.pass) };
+    }
+    await writeAtomic(settingsFile, JSON.stringify(out, null, 1));
+  };
+  if (plainSecrets) await saveSettings(); // stored before 1.5.2: encrypt them now
   let anthropic = null;
   // Credentials: a key saved in Settings, or whatever the SDK finds itself
   // (ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN, an `ant auth login` profile, workload identity).
@@ -84,17 +109,12 @@ export async function startServer({
   };
   makeClient();
 
-  // ---- encryption at rest (server only; see vault.js): each person's data with their own key ----
-  const vault = flavor !== "desktop" && !token ? await (await import("./vault.js")).openVault({ dataDir, log }) : null;
-  const sealDocs = d => vault ? vault.sealAll(d) : d;   // as stored on disk
-  const openDocs = d => vault ? vault.openAll(d) : d;   // as used in memory
-
   // ---- document store: one JSON file, paths like "lmous/abc" or "data/users/local/lists/griev/x" ----
   const dbFile = path.join(dataDir, "db.json");
   let docs = {};
   try { docs = openDocs(JSON.parse(await fsp.readFile(dbFile, "utf8"))); } catch (e) { if (e.code !== "ENOENT") log("Couldn't read db.json:", e.message); }
   let saveT = null;
-  const writeDb = async () => { const tmp = dbFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(sealDocs(docs)), { mode: 0o600 }); await fsp.rename(tmp, dbFile); };
+  const writeDb = () => writeAtomic(dbFile, JSON.stringify(sealDocs(docs)));
   if (vault) await writeDb(); // documents stored before encryption was added are locked now
   const locked = v => !!vault && vault.locked(v); // a document whose key is gone, or from another server: never served
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => writeDb().catch(e => log("save failed", e.message)), 150); };
@@ -117,7 +137,8 @@ export async function startServer({
   }) : null;
   // Usage counts for the admin's Statistics section (accounts only; see stats.js).
   const stats = acct ? await (await import("./stats.js")).openStats({ dataDir, log }) : null;
-  if (stats) process.once("SIGTERM", () => { stats.flush().finally(() => process.exit(0)); });
+  // docker stop: save pending edits and counts before exiting (the desktop app handles its own shutdown)
+  if (flavor !== "desktop" && !token) process.once("SIGTERM", async () => { clearTimeout(saveT); try { await writeDb(); } catch (e) { log("save failed", e.message); } if (stats) stats.flushSync(); process.exit(0); });
 
   // ---- blobs ----
   const blobDir = path.join(dataDir, "blobs");
@@ -127,10 +148,14 @@ export async function startServer({
   // Files are stored locked with their owner's key (or the shared key), file names too.
   const putBlob = async (id, buf, meta) => {
     const owner = meta.owner;
-    await fsp.writeFile(path.join(blobDir, id), vault ? vault.sealBlob(owner, id, buf) : buf, { mode: 0o600 });
-    await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ ...meta, size: buf.length, ...(vault ? { name: vault.sealText(owner, id, meta.name), enc: 1 } : {}) }), { mode: 0o600 });
+    await writeAtomic(path.join(blobDir, id), vault ? vault.sealBlob(owner, id, buf) : buf);
+    await writeAtomic(path.join(blobDir, id + ".json"), JSON.stringify({ ...meta, size: buf.length, ...(vault ? { name: vault.sealText(owner, id, meta.name), enc: 1 } : {}) }));
   };
-  const getBlob = async (id, meta) => { const buf = await fsp.readFile(path.join(blobDir, id)); return vault ? vault.openBlob(meta.owner, id, buf) : buf; };
+  const blobReader = async (id, meta) => {
+    const file = path.join(blobDir, id);
+    if (vault) return vault.blobReader(meta.owner, id, file);
+    return { size: (await fsp.stat(file)).size, streams: () => [fs.createReadStream(file)] };
+  };
   const blobName = (id, meta) => vault ? vault.openText(meta.owner, id, meta.name) : meta.name || "";
   if (vault) { // files stored before encryption was added are locked now
     let n = 0;
@@ -257,7 +282,7 @@ export async function startServer({
   let lastSnapHash = "";
   const readSnapshot = async name => openDocs(JSON.parse(await fsp.readFile(path.join(backupDir, name), "utf8")));
   if (vault) for (const { name } of await listSnapshots()) { // snapshots made before encryption was added are locked now
-    try { const raw = JSON.parse(await fsp.readFile(path.join(backupDir, name), "utf8")); if (Object.values(raw).some(v => !vault.locked(v))) await fsp.writeFile(path.join(backupDir, name), JSON.stringify(sealDocs(openDocs(raw))), { mode: 0o600 }); }
+    try { const raw = JSON.parse(await fsp.readFile(path.join(backupDir, name), "utf8")); if (Object.values(raw).some(v => !vault.locked(v))) await writeAtomic(path.join(backupDir, name), JSON.stringify(sealDocs(openDocs(raw)))); }
     catch (e) { log("Couldn't lock snapshot", name, e.message); }
   }
   try { const [newest] = await listSnapshots(); if (newest) lastSnapHash = sha(JSON.stringify(await readSnapshot(newest.name))).toString("hex"); } catch { }
@@ -551,7 +576,7 @@ export async function startServer({
         const id = blobId(p.slice(7)); if (!id) return send(res, 404, "not found", "text/plain");
         let meta = {}; try { meta = JSON.parse(await fsp.readFile(path.join(blobDir, id + ".json"), "utf8")); } catch { return send(res, 404, "not found", "text/plain"); }
         if (acct && meta.owner && meta.owner !== me.id) return send(res, 404, "not found", "text/plain");
-        let body; try { body = req.method === "HEAD" ? null : await getBlob(id, meta); } catch { return send(res, 404, "not found", "text/plain"); }
+        let reader; try { reader = await blobReader(id, meta); } catch (e) { if (e && e.message !== "locked" && e.code !== "ENOENT") log("Stored file " + id + " failed its check:", e.message); return send(res, 404, "not found", "text/plain"); }
         const type = cleanType(meta.contentType), inline = INLINE_TYPES.has(type);
         const name = cleanName(blobName(id, meta)) || id;
         res.writeHead(200, {
@@ -560,9 +585,10 @@ export async function startServer({
           // Uploaded files can never run script in the app's origin. (Chrome won't show PDFs in a sandboxed page, so PDFs get a script-free policy instead.)
           "Content-Security-Policy": type === "application/pdf" ? "default-src 'none'; object-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'" : "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
           "Cache-Control": "private, max-age=3600",
+          "Content-Length": reader.size,
         });
         if (req.method === "HEAD") return res.end();
-        return res.end(body);
+        return pipeline(...reader.streams(), res, err => { if (err) res.destroy(); });
       }
 
       // grievance starters: .docx uploads, parsed here, refused when the title duplicates one already stored
@@ -635,8 +661,8 @@ export async function startServer({
           if (!vault && buf.subarray(0, 4).toString() === "SHE1") continue; // locked on a server: can't be opened here
           if (vault && vault.isSealed(buf)) { // someone's own file, still locked with their key: kept as it is
             if (typeof meta.name === "string" && meta.name.startsWith("enc:")) clean.name = meta.name.slice(0, 2000);
-            await fsp.writeFile(path.join(blobDir, id), buf, { mode: 0o600 });
-            await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ ...clean, size: +meta.size || 0, enc: 1 }), { mode: 0o600 });
+            await writeAtomic(path.join(blobDir, id), buf);
+            await writeAtomic(path.join(blobDir, id + ".json"), JSON.stringify({ ...clean, size: +meta.size || 0, enc: 1 }));
           } else await putBlob(id, buf, { ...clean, name: cleanName(meta.name) });
         }
         await replaceDocs(next);

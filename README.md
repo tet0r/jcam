@@ -106,6 +106,7 @@ If the key is missing or wrong, the server won't start rather than risk damaging
 | `JCAM_PASSWORD` | – | An extra shared password the browser asks for before the sign-in page (any username). Not needed with accounts; leave it unset. |
 | `JCAM_USER_QUOTA_MB` | `1024` | How much each member can upload (their own LMOUs and forms). Admins aren't limited. |
 | `JCAM_SECRET_KEY` | – | The master key for encryption, at least 20 characters. See [Encryption](#encryption-docker). Keep a copy: data can't be opened without it. |
+| `JCAM_SECRET_KEY_FILE` | – | Instead of `JCAM_SECRET_KEY`: a file holding the key, such as a Docker secret (`/run/secrets/…`). |
 | `TZ` | UTC | Time zone used for the daily counts in Statistics, e.g. `America/Los_Angeles` |
 | `JCAM_ACCOUNTS` | on | `off` turns user accounts off: one shared space, as before 1.4. Then protect it with `JCAM_PASSWORD`. |
 | `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. With accounts off and no password, the server answers only to IP addresses and local names unless the name is listed here. |

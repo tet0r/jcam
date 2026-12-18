@@ -267,7 +267,7 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
       try {
         await send(CONTACT_EMAIL, `Steward Helper ${t.toLowerCase()} from ${oneLine(me.name || me.email)}`,
           `${t} from ${who}\nServer: ${settings.siteUrl || "(no site address set)"} · Steward Helper ${version}\n\n${text}\n`, me.email);
-      } catch (err) { return [502, { code: "unavailable", message: "The message didn't send: " + err.message }]; }
+      } catch (err) { log("Contact us message didn't send: " + err.message); return [502, { code: "unavailable", message: "The message didn't send. Please try again later." }]; }
       return [200, { ok: true }];
     },
     async testEmail(me) {

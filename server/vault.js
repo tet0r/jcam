@@ -12,6 +12,8 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const MAGIC = Buffer.from("SHE1"); // marks an encrypted file
 const CHECK = "steward-helper key check";
@@ -29,7 +31,17 @@ const open = (key, box, aad) => {
   return Buffer.concat([d.update(box.subarray(28)), d.final()]);
 };
 
-export async function openVault({ dataDir, log, secret = process.env.JCAM_SECRET_KEY || "" }) {
+// The master key: JCAM_SECRET_KEY, or a file named by JCAM_SECRET_KEY_FILE (e.g. a Docker secret).
+const envSecret = () => {
+  if (process.env.JCAM_SECRET_KEY) return process.env.JCAM_SECRET_KEY;
+  if (process.env.JCAM_SECRET_KEY_FILE) {
+    try { return fs.readFileSync(process.env.JCAM_SECRET_KEY_FILE, "utf8"); }
+    catch (e) { throw new Error(`Couldn't read JCAM_SECRET_KEY_FILE (${process.env.JCAM_SECRET_KEY_FILE}): ${e.message}`); }
+  }
+  return "";
+};
+
+export async function openVault({ dataDir, log, secret = envSecret() }) {
   const keysFile = path.join(dataDir, "keys.json"), keyFile = path.join(dataDir, "secret.key");
   secret = String(secret).trim();
   if (secret && secret.length < 20) throw new Error("JCAM_SECRET_KEY is too short: use at least 20 characters (for example the output of: openssl rand -base64 32).");
@@ -102,6 +114,23 @@ export async function openVault({ dataDir, log, secret = process.env.JCAM_SECRET
     const k = keyFor(owner || SHARED, false); if (!k) throw new Error("locked");
     return open(k, buf.subarray(4), "blob:" + id);
   };
+  // A stored file as a stream, decrypted as it's sent, so big files aren't held in memory.
+  // The file is checked in a first pass, so a tampered file is refused before anything is sent.
+  const blobReader = async (owner, id, file) => {
+    const fh = await fsp.open(file);
+    let head, size;
+    try { head = Buffer.alloc(32); const { bytesRead } = await fh.read(head, 0, 32, 0); size = (await fh.stat()).size; head = head.subarray(0, bytesRead); }
+    finally { await fh.close(); }
+    if (!isSealed(head)) return { size, streams: () => [fs.createReadStream(file)] };
+    const k = keyFor(owner || SHARED, false); if (!k) throw new Error("locked");
+    const streams = () => {
+      const d = crypto.createDecipheriv("aes-256-gcm", k, head.subarray(4, 16));
+      d.setAAD(Buffer.from("blob:" + id)); d.setAuthTag(head.subarray(16, 32));
+      return [fs.createReadStream(file, { start: 32 }), d];
+    };
+    await pipeline(...streams(), new Writable({ write(_c, _e, cb) { cb(); } })); // throws if the file was changed
+    return { size: size - 32, streams };
+  };
   const sealText = (owner, id, s) => "enc:" + seal(keyFor(owner || SHARED), Buffer.from(String(s || "")), "name:" + id).toString("base64");
   const openText = (owner, id, s) => {
     if (typeof s !== "string" || !s.startsWith("enc:")) return s || "";
@@ -110,5 +139,5 @@ export async function openVault({ dataDir, log, secret = process.env.JCAM_SECRET
   };
   const forget = owner => { if (owner !== SHARED && keys.delete(owner)) saveKeys(); };
 
-  return { usingEnv, sealDoc, openDoc, locked, sealAll, openAll, isSealed, sealBlob, openBlob, sealText, openText, forget, ownerOfPath };
+  return { usingEnv, sealDoc, openDoc, locked, sealAll, openAll, isSealed, sealBlob, openBlob, blobReader, sealText, openText, forget, ownerOfPath };
 }

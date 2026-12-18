@@ -1,4 +1,4 @@
-// JCAM Reader self-hosted server: static web app + small document store, file store,
+// Steward Helper self-hosted server: static web app + small document store, file store,
 // backups, update checks and a Claude proxy. No framework; used by the Docker image and the desktop app.
 import http from "node:http";
 import fs from "node:fs";
@@ -84,12 +84,19 @@ export async function startServer({
   };
   makeClient();
 
+  // ---- encryption at rest (server only; see vault.js): each person's data with their own key ----
+  const vault = flavor !== "desktop" && !token ? await (await import("./vault.js")).openVault({ dataDir, log }) : null;
+  const sealDocs = d => vault ? vault.sealAll(d) : d;   // as stored on disk
+  const openDocs = d => vault ? vault.openAll(d) : d;   // as used in memory
+
   // ---- document store: one JSON file, paths like "lmous/abc" or "data/users/local/lists/griev/x" ----
   const dbFile = path.join(dataDir, "db.json");
   let docs = {};
-  try { docs = JSON.parse(await fsp.readFile(dbFile, "utf8")); } catch { }
+  try { docs = openDocs(JSON.parse(await fsp.readFile(dbFile, "utf8"))); } catch (e) { if (e.code !== "ENOENT") log("Couldn't read db.json:", e.message); }
   let saveT = null;
-  const writeDb = async () => { const tmp = dbFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(docs), { mode: 0o600 }); await fsp.rename(tmp, dbFile); };
+  const writeDb = async () => { const tmp = dbFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(sealDocs(docs)), { mode: 0o600 }); await fsp.rename(tmp, dbFile); };
+  if (vault) await writeDb(); // documents stored before encryption was added are locked now
+  const locked = v => !!vault && vault.locked(v); // a document whose key is gone, or from another server: never served
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => writeDb().catch(e => log("save failed", e.message)), 150); };
   const SEG = /^[A-Za-z0-9_\-.~:@+]{1,128}$/;
   const validPath = (p, even) => { if (typeof p !== "string" || p.length > 1024) return false; const s = p.split("/"); return s.length <= 16 && s.every(x => SEG.test(x) && x !== "." && x !== "..") && (s.length % 2 === 0) === even; };
@@ -104,14 +111,42 @@ export async function startServer({
     onUserRemoved: async id => { // their grievances, saved passages, LMOUs and forms, and the files they uploaded
       const pre = `data/users/${id}/`; for (const k of Object.keys(docs)) if (k.startsWith(pre)) delete docs[k]; persist();
       for (const f of await fsp.readdir(blobDir)) if (f.endsWith(".json")) { const m = await blobMeta(f.slice(0, -5)); if (m && m.owner === id) await dropBlob(f.slice(0, -5)); }
+      if (stats) stats.forget(id);
+      if (vault) vault.forget(id); // copies of their data in older backups can't be opened any more
     },
   }) : null;
+  // Usage counts for the admin's Statistics section (accounts only; see stats.js).
+  const stats = acct ? await (await import("./stats.js")).openStats({ dataDir, log }) : null;
+  if (stats) process.once("SIGTERM", () => { stats.flush().finally(() => process.exit(0)); });
 
   // ---- blobs ----
   const blobDir = path.join(dataDir, "blobs");
   const blobId = id => /^[a-f0-9]{32}$/.test(id) ? id : null;
   const cleanType = t => { t = String(t || "").split(";")[0].trim().toLowerCase(); return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(t) ? t : "application/octet-stream"; };
   const cleanName = n => { try { n = decodeURIComponent(String(n || "")); } catch { n = ""; } return n.replace(/[\u0000-\u001f\u007f"\\/]/g, "_").slice(0, 200); };
+  // Files are stored locked with their owner's key (or the shared key), file names too.
+  const putBlob = async (id, buf, meta) => {
+    const owner = meta.owner;
+    await fsp.writeFile(path.join(blobDir, id), vault ? vault.sealBlob(owner, id, buf) : buf, { mode: 0o600 });
+    await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ ...meta, size: buf.length, ...(vault ? { name: vault.sealText(owner, id, meta.name), enc: 1 } : {}) }), { mode: 0o600 });
+  };
+  const getBlob = async (id, meta) => { const buf = await fsp.readFile(path.join(blobDir, id)); return vault ? vault.openBlob(meta.owner, id, buf) : buf; };
+  const blobName = (id, meta) => vault ? vault.openText(meta.owner, id, meta.name) : meta.name || "";
+  if (vault) { // files stored before encryption was added are locked now
+    let n = 0;
+    for (const f of await fsp.readdir(blobDir)) {
+      if (!f.endsWith(".json") || !blobId(f.slice(0, -5))) continue;
+      const id = f.slice(0, -5);
+      try {
+        const meta = JSON.parse(await fsp.readFile(path.join(blobDir, f), "utf8"));
+        if (meta.enc) continue;
+        const buf = await fsp.readFile(path.join(blobDir, id));
+        if (vault.isSealed(buf)) continue;
+        await putBlob(id, buf, meta); n++;
+      } catch (e) { log("Couldn't lock file", id, e.message); }
+    }
+    if (n) log(`Encrypted ${n} stored file${n === 1 ? "" : "s"}.`);
+  }
 
   // ---- grievance starters: duplicate check against those already stored ----
   // identical text, then the same title words, then a near-identical title
@@ -134,8 +169,7 @@ export async function startServer({
   const SEED = "config/bundledStarters";
   const writeStarterBlob = async (buf, name, contentType = DOCX_TYPE) => {
     const file = crypto.randomBytes(16).toString("hex");
-    await fsp.writeFile(path.join(blobDir, file), buf, { mode: 0o600 });
-    await fsp.writeFile(path.join(blobDir, file + ".json"), JSON.stringify({ contentType, name, size: buf.length, created: Date.now() }), { mode: 0o600 });
+    await putBlob(file, buf, { contentType, name, created: Date.now() });
     return file;
   };
   const dropBlob = async id => { if (blobId(id || "")) { await fsp.rm(path.join(blobDir, id), { force: true }); await fsp.rm(path.join(blobDir, id + ".json"), { force: true }); } };
@@ -221,12 +255,16 @@ export async function startServer({
     return Promise.all(names.map(async name => { const st = await fsp.stat(path.join(backupDir, name)); return { name, size: st.size, created: st.mtimeMs }; }));
   };
   let lastSnapHash = "";
-  try { const [newest] = await listSnapshots(); if (newest) lastSnapHash = sha(await fsp.readFile(path.join(backupDir, newest.name), "utf8")).toString("hex"); } catch { }
+  const readSnapshot = async name => openDocs(JSON.parse(await fsp.readFile(path.join(backupDir, name), "utf8")));
+  if (vault) for (const { name } of await listSnapshots()) { // snapshots made before encryption was added are locked now
+    try { const raw = JSON.parse(await fsp.readFile(path.join(backupDir, name), "utf8")); if (Object.values(raw).some(v => !vault.locked(v))) await fsp.writeFile(path.join(backupDir, name), JSON.stringify(sealDocs(openDocs(raw))), { mode: 0o600 }); }
+    catch (e) { log("Couldn't lock snapshot", name, e.message); }
+  }
+  try { const [newest] = await listSnapshots(); if (newest) lastSnapHash = sha(JSON.stringify(await readSnapshot(newest.name))).toString("hex"); } catch { }
   const snapshot = async reason => {
-    const body = JSON.stringify(docs);
     const name = `db-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}Z-${reason}.json`;
-    await fsp.writeFile(path.join(backupDir, name), body, { mode: 0o600 });
-    lastSnapHash = sha(body).toString("hex");
+    await fsp.writeFile(path.join(backupDir, name), JSON.stringify(sealDocs(docs)), { mode: 0o600 });
+    lastSnapHash = sha(JSON.stringify(docs)).toString("hex");
     const all = await listSnapshots();
     for (const old of all.slice(KEEP)) await fsp.rm(path.join(backupDir, old.name), { force: true });
     return name;
@@ -246,7 +284,7 @@ export async function startServer({
     if (Date.now() - upd.at < 6 * 3600 * 1000 && upd.year === year) return upd;
     upd.app = null; upd.jcam = null;
     try {
-      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: "application/vnd.github+json", "user-agent": "jcam-reader" }, signal: AbortSignal.timeout(10000) });
+      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: "application/vnd.github+json", "user-agent": "steward-helper" }, signal: AbortSignal.timeout(10000) });
       if (r.ok) {
         const j = await r.json(), latest = String(j.tag_name || "").replace(/^v/, "");
         const url = /^https:\/\/github\.com\/tet0r\/jcam\//.test(j.html_url || "") ? j.html_url : `https://github.com/${REPO}/releases/latest`;
@@ -267,7 +305,7 @@ export async function startServer({
   let resIndex = null, resBusy = null;
   try { resIndex = JSON.parse(await fsp.readFile(resFile, "utf8")); } catch { }
   const fetchPage = async url => {
-    const r = await fetch(url, { headers: { "user-agent": "jcam-reader" }, redirect: "follow", signal: AbortSignal.timeout(30000) });
+    const r = await fetch(url, { headers: { "user-agent": "steward-helper" }, redirect: "follow", signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error("HTTP " + r.status);
     if (!/(^|\.)fromatoarbitration\.com$/i.test(new URL(r.url).hostname)) throw new Error("unexpected redirect");
     const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 8 * MB) throw new Error("page too large");
@@ -318,6 +356,8 @@ export async function startServer({
   const authRate = limiter(30, 15 * 60 * 1000);   // sign-in, signup and reset attempts per address
   const emailFail = limiter(10, 15 * 60 * 1000);  // wrong passwords per account
   const mailRate = limiter(5, 60 * 60 * 1000);    // emails asked for, per address and per account
+  const statsRate = limiter(60, 10 * 60 * 1000);  // usage reports per account
+  const contactRate = limiter(5, 60 * 60 * 1000); // Contact us messages per account
 
   const cookies = req => Object.fromEntries(String(req.headers.cookie || "").split(";").map(s => s.trim()).filter(Boolean).map(s => { const i = s.indexOf("="); return [s.slice(0, i), s.slice(i + 1)]; }));
   const checkAuth = req => {
@@ -364,7 +404,7 @@ export async function startServer({
       const auth = checkAuth(req);
       if (auth === "token") return send(res, 403, "Forbidden", "text/plain");
       if (auth === "locked") return send(res, 429, "Too many wrong passwords. Try again in 15 minutes.", "text/plain");
-      if (auth === "password") { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="JCAM Reader", charset="UTF-8"', "Content-Type": "text/plain" }); return res.end("Password required"); }
+      if (auth === "password") { res.writeHead(401, { "WWW-Authenticate": 'Basic realm="Steward Helper", charset="UTF-8"', "Content-Type": "text/plain" }); return res.end("Password required"); }
 
       const url = new URL(req.url, "http://x");
       const p = url.pathname;
@@ -381,6 +421,7 @@ export async function startServer({
       if (p === "/api/health") return send(res, 200, {
         selfhost: true, ai: !!anthropic, model, keySaved: admin ? !!settings.apiKey : false, version: VERSION, flavor, updateCheck, resources,
         ...(acct ? { accounts: true, setup: acct.needSetup(), signups: acct.signupsOpen(), mail: acct.mailReady(), user: acct.pub(me) } : {}),
+        ...(vault && admin && (!acct || me) ? { encryption: vault.usingEnv ? "env" : "file" } : {}),
       });
       if (acct && p.startsWith("/api/auth/")) {
         if (req.method !== "POST") return send(res, 405, { code: "invalid_argument" });
@@ -395,11 +436,12 @@ export async function startServer({
           if (authFail.blocked(ip) || emailFail.blocked(email)) return send(res, 429, { code: "rate_limited", message: "Too many wrong passwords. Try again in 15 minutes." });
           out = await acct.login(b);
           if (out[0] === 401) { authFail(ip); emailFail(email); }
+          if (out[0] === 200 && stats) stats.hit(out[1].user.id, "signin");
         }
         else if (what === "logout") { acct.logout(sid); sessionCookie(req, res, ""); return send(res, 200, { ok: true }); }
         else if (what === "signup") out = await acct.signup(b);
         else if (what === "resend") out = acct.resend(b);
-        else if (what === "verify") out = acct.verify(b);
+        else if (what === "verify") { out = acct.verify(b); if (out[0] === 200 && stats) stats.hit(out[1].user.id, "signup"); }
         else if (what === "forgot") out = acct.forgot(b);
         else if (what === "reset") out = await acct.reset(b);
         else if (!me) return send(res, 401, { code: "signin", message: "Sign in first." });
@@ -414,6 +456,24 @@ export async function startServer({
       }
       if (!admin && ADMIN_ONLY.test(p)) return send(res, 403, { code: "forbidden", message: "Only an admin can do that." });
 
+      // Contact us: the message goes by the server's email to the app's makers, with the sender's address to reply to.
+      if (p === "/api/contact" && req.method === "POST") {
+        if (!acct) return send(res, 503, { code: "no_mail", message: "Sending from the app needs a server with accounts and email." });
+        if (!contactRate("u:" + me.id)) return send(res, 429, { code: "rate_limited", message: "You've sent several messages already. Try again in an hour." });
+        const b = await readJson(req, 32768); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" });
+        const out = await acct.contact(me, b, VERSION);
+        if (out[0] === 200 && stats) stats.hit(me.id, "contact");
+        return send(res, out[0], out[1]);
+      }
+      // The page reports which features were used: names and counts only.
+      if (p === "/api/stats" && req.method === "POST") {
+        if (!stats) return send(res, 200, { ok: true });
+        if (!statsRate("u:" + me.id)) return send(res, 429, { code: "rate_limited" });
+        const b = await readJson(req, 8192);
+        if (isObj(b) && isObj(b.e)) for (const [k, n] of Object.entries(b.e).slice(0, 40)) if (stats.PAGE_EVENTS.has(k)) stats.hit(me.id, k, n);
+        return send(res, 200, { ok: true });
+      }
+
       if (acct && p.startsWith("/api/admin/")) {
         const um = p.match(/^\/api\/admin\/users\/([a-z0-9]{1,32})(\/reset)?$/);
         let out;
@@ -425,6 +485,7 @@ export async function startServer({
         else if (p === "/api/admin/config" && req.method === "GET") out = acct.config();
         else if (p === "/api/admin/config" && req.method === "POST") { const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" }); out = await acct.setConfig(b); }
         else if (p === "/api/admin/test-email" && req.method === "POST") out = await acct.testEmail(me);
+        else if (p === "/api/admin/stats" && req.method === "GET") { const d = +url.searchParams.get("days"); out = [200, stats.report([7, 30, 90, 365].includes(d) ? d : 0, acct.list()[1])]; }
         else return send(res, 404, { code: "not_found" });
         return send(res, out[0], out[1]);
       }
@@ -448,7 +509,7 @@ export async function startServer({
         const dp = url.searchParams.get("path");
         if (!validPath(dp, true)) return send(res, 400, { code: "invalid_argument" });
         if (!(req.method === "GET" ? mayRead(dp) : mayWrite(dp))) return send(res, 403, { code: "forbidden", message: req.method === "GET" ? "That isn't yours." : "Only an admin can change shared content." });
-        if (req.method === "GET") return send(res, 200, Object.hasOwn(docs, dp) ? { exists: true, data: docs[dp] } : { exists: false });
+        if (req.method === "GET") return send(res, 200, Object.hasOwn(docs, dp) && !locked(docs[dp]) ? { exists: true, data: docs[dp] } : { exists: false });
         if (req.method === "PUT") { const data = await readJson(req, LIMITS.doc); if (!isObj(data)) return send(res, 400, { code: "invalid_argument" }); docs[dp] = data; persist(); changed(dp); return send(res, 200, { ok: true }); }
         if (req.method === "DELETE") { delete docs[dp]; persist(); changed(dp); return send(res, 200, { ok: true }); }
         return send(res, 405, { code: "invalid_argument" });
@@ -458,7 +519,7 @@ export async function startServer({
         if (!validPath(cp, false)) return send(res, 400, { code: "invalid_argument" });
         if (!mayRead(cp)) return send(res, 403, { code: "forbidden", message: "That isn't yours." });
         const pre = cp + "/", depth = cp.split("/").length + 1;
-        const out = Object.keys(docs).filter(k => k.startsWith(pre) && k.split("/").length === depth).sort().map(k => ({ id: k.slice(pre.length), data: docs[k] }));
+        const out = Object.keys(docs).filter(k => k.startsWith(pre) && k.split("/").length === depth && !locked(docs[k])).sort().map(k => ({ id: k.slice(pre.length), data: docs[k] }));
         return send(res, 200, out);
       }
       if (p === "/api/events") {
@@ -477,8 +538,7 @@ export async function startServer({
         const buf = await readBody(req, LIMITS.upload);
         const id = crypto.randomBytes(16).toString("hex");
         const contentType = cleanType(req.headers["content-type"]);
-        await fsp.writeFile(path.join(blobDir, id), buf, { mode: 0o600 });
-        await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ contentType, name: cleanName(req.headers["x-filename"]), size: buf.length, created: Date.now(), ...(owner ? { owner } : {}) }), { mode: 0o600 });
+        await putBlob(id, buf, { contentType, name: cleanName(req.headers["x-filename"]), created: Date.now(), ...(owner ? { owner } : {}) });
         return send(res, 200, { id, url: "/_blob/" + id, sizeBytes: buf.length, contentType });
       }
       if (p.startsWith("/api/assets/") && req.method === "DELETE") {
@@ -491,8 +551,9 @@ export async function startServer({
         const id = blobId(p.slice(7)); if (!id) return send(res, 404, "not found", "text/plain");
         let meta = {}; try { meta = JSON.parse(await fsp.readFile(path.join(blobDir, id + ".json"), "utf8")); } catch { return send(res, 404, "not found", "text/plain"); }
         if (acct && meta.owner && meta.owner !== me.id) return send(res, 404, "not found", "text/plain");
+        let body; try { body = req.method === "HEAD" ? null : await getBlob(id, meta); } catch { return send(res, 404, "not found", "text/plain"); }
         const type = cleanType(meta.contentType), inline = INLINE_TYPES.has(type);
-        const name = cleanName(meta.name) || id;
+        const name = cleanName(blobName(id, meta)) || id;
         res.writeHead(200, {
           "Content-Type": inline ? type : "application/octet-stream",
           "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`,
@@ -501,7 +562,7 @@ export async function startServer({
           "Cache-Control": "private, max-age=3600",
         });
         if (req.method === "HEAD") return res.end();
-        return fs.createReadStream(path.join(blobDir, id)).pipe(res);
+        return res.end(body);
       }
 
       // grievance starters: .docx uploads, parsed here, refused when the title duplicates one already stored
@@ -523,8 +584,7 @@ export async function startServer({
         const id = mode === "replace" ? replaceId : crypto.randomBytes(8).toString("hex");
         const prev = docs["starters/" + id];
         const file = crypto.randomBytes(16).toString("hex");
-        await fsp.writeFile(path.join(blobDir, file), buf, { mode: 0o600 });
-        await fsp.writeFile(path.join(blobDir, file + ".json"), JSON.stringify({ contentType: DOCX_TYPE, name: name || title + ".docx", size: buf.length, created: Date.now() }), { mode: 0o600 });
+        await putBlob(file, buf, { contentType: DOCX_TYPE, name: name || title + ".docx", created: Date.now() });
         docs["starters/" + id] = { title, key: titleKey(title), hash, text, name, file, size: buf.length, created: prev ? prev.created : Date.now(), updated: Date.now() };
         if (prev && prev.file && blobId(prev.file)) { await fsp.rm(path.join(blobDir, prev.file), { force: true }); await fsp.rm(path.join(blobDir, prev.file + ".json"), { force: true }); }
         persist(); changed("starters/" + id);
@@ -546,11 +606,17 @@ export async function startServer({
       if (p === "/api/backup" && req.method === "GET") { // everything except the API key, as one JSON file
         const ids = (await fsp.readdir(blobDir)).filter(n => blobId(n));
         res.writeHead(200, { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="jcam-backup-${new Date().toISOString().slice(0, 10)}.json"`, "Cache-Control": "no-store" });
-        res.write(`{"format":"jcam-backup","version":1,"app":${JSON.stringify(VERSION)},"created":${Date.now()},"docs":${JSON.stringify(docs)},"blobs":{`);
+        // Shared content is written out readable; each person's own data stays locked with their key,
+        // so it can only be restored on this server (or a copy of its data folder and secret key).
+        const outDocs = {};
+        for (const [k, v] of Object.entries(docs)) outDocs[k] = vault && vault.ownerOfPath(k) !== "_shared" ? vault.sealDoc(k, v) : v;
+        res.write(`{"format":"jcam-backup","version":1,"app":${JSON.stringify(VERSION)},"created":${Date.now()},"docs":${JSON.stringify(outDocs)},"blobs":{`);
         let first = true;
         for (const id of ids) {
           let meta; try { meta = JSON.parse(await fsp.readFile(path.join(blobDir, id + ".json"), "utf8")); } catch { continue; }
-          const data = (await fsp.readFile(path.join(blobDir, id))).toString("base64");
+          let buf = await fsp.readFile(path.join(blobDir, id));
+          if (vault && !meta.owner) { try { buf = vault.openBlob(undefined, id, buf); } catch { continue; } meta = { ...meta, name: blobName(id, meta) }; delete meta.enc; }
+          const data = buf.toString("base64");
           if (!res.write(`${first ? "" : ","}${JSON.stringify(id)}:${JSON.stringify({ meta, data })}`)) await new Promise(ok => res.once("drain", ok));
           first = false;
         }
@@ -558,15 +624,20 @@ export async function startServer({
       }
       if (p === "/api/restore" && req.method === "POST") {
         const b = await readJson(req, LIMITS.restore);
-        if (!isObj(b) || b.format !== "jcam-backup" || !isObj(b.docs)) return send(res, 400, { code: "invalid_argument", message: "That isn't a JCAM Reader backup file." });
+        if (!isObj(b) || b.format !== "jcam-backup" || !isObj(b.docs)) return send(res, 400, { code: "invalid_argument", message: "That isn't a Steward Helper backup file." });
         const next = {};
-        for (const [k, v] of Object.entries(b.docs)) if (validPath(k, true) && isObj(v)) next[k] = v;
+        for (const [k, v] of Object.entries(b.docs)) if (validPath(k, true) && isObj(v) && (vault || typeof v.$enc !== "string")) next[k] = vault ? vault.openDoc(k, v) : v;
         const blobs = isObj(b.blobs) ? Object.entries(b.blobs).filter(([id, x]) => blobId(id) && isObj(x) && typeof x.data === "string") : [];
         await snapshot("prerestore");
         for (const [id, x] of blobs) {
-          const meta = isObj(x.meta) ? x.meta : {};
-          await fsp.writeFile(path.join(blobDir, id), Buffer.from(x.data, "base64"), { mode: 0o600 });
-          await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ contentType: cleanType(meta.contentType), name: cleanName(meta.name), size: +meta.size || 0, created: +meta.created || Date.now(), ...(typeof meta.owner === "string" && SEG.test(meta.owner) ? { owner: meta.owner } : {}) }), { mode: 0o600 });
+          const meta = isObj(x.meta) ? x.meta : {}, buf = Buffer.from(x.data, "base64");
+          const clean = { contentType: cleanType(meta.contentType), created: +meta.created || Date.now(), ...(typeof meta.owner === "string" && SEG.test(meta.owner) ? { owner: meta.owner } : {}) };
+          if (!vault && buf.subarray(0, 4).toString() === "SHE1") continue; // locked on a server: can't be opened here
+          if (vault && vault.isSealed(buf)) { // someone's own file, still locked with their key: kept as it is
+            if (typeof meta.name === "string" && meta.name.startsWith("enc:")) clean.name = meta.name.slice(0, 2000);
+            await fsp.writeFile(path.join(blobDir, id), buf, { mode: 0o600 });
+            await fsp.writeFile(path.join(blobDir, id + ".json"), JSON.stringify({ ...clean, size: +meta.size || 0, enc: 1 }), { mode: 0o600 });
+          } else await putBlob(id, buf, { ...clean, name: cleanName(meta.name) });
         }
         await replaceDocs(next);
         return send(res, 200, { ok: true, docs: Object.keys(next).length, files: blobs.length });
@@ -576,7 +647,7 @@ export async function startServer({
       if (p === "/api/backups/restore" && req.method === "POST") {
         const name = url.searchParams.get("name") || "";
         if (!SNAP.test(name)) return send(res, 400, { code: "invalid_argument" });
-        let next; try { next = JSON.parse(await fsp.readFile(path.join(backupDir, name), "utf8")); } catch { return send(res, 404, { code: "not_found" }); }
+        let next; try { next = await readSnapshot(name); } catch { return send(res, 404, { code: "not_found" }); }
         if (!isObj(next)) return send(res, 400, { code: "invalid_argument" });
         await snapshot("prerestore");
         await replaceDocs(next);
@@ -625,6 +696,7 @@ export async function startServer({
       if (p === "/api/claude" && req.method === "POST") {
         if (!anthropic) return send(res, 503, { code: "not_granted", message: "No Anthropic credentials configured." });
         if (!claudeRate(me ? "u:" + me.id : ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many requests — wait a few minutes." });
+        if (stats && me) stats.hit(me.id, "ai");
         const body = await readJson(req, LIMITS.claude);
         const messages = isObj(body) && body.messages;
         if (!Array.isArray(messages) || !messages.length || messages.length > 60 || messages.some(m => !isObj(m) || !["user", "assistant"].includes(m.role))) return send(res, 400, { code: "invalid_argument", message: "Bad messages." });
@@ -686,9 +758,10 @@ export async function startServer({
   await new Promise(ok => server.listen(port, host, ok));
   const addr = server.address();
   if (token) allowedHosts.push(`127.0.0.1:${addr.port}`, `localhost:${addr.port}`);
-  log(`JCAM Reader ${VERSION} on http://${host === "0.0.0.0" ? "localhost" : host}:${addr.port}  (data: ${dataDir}, AI: ${anthropic ? model : "off"})`);
+  log(`Steward Helper ${VERSION} on http://${host === "0.0.0.0" ? "localhost" : host}:${addr.port}  (data: ${dataDir}, AI: ${anthropic ? model : "off"})`);
   if (acct) acct.announceSetup();
   if (!password && !token && !acct && !["127.0.0.1", "localhost", "::1"].includes(host)) log("WARNING: no JCAM_PASSWORD set and the server accepts connections from other machines. Anyone who can reach it can read and change its data. Set JCAM_PASSWORD, or put it behind a reverse proxy that requires sign-in.");
+  if (stats) server.on("close", stats.flushSync);
   return { server, port: addr.port };
 }
 

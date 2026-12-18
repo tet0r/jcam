@@ -44,6 +44,17 @@ const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "
 // ---------- capabilities (all optional) ----------
 const CL = window.claude && typeof window.claude.use === "function" ? window.claude : null;
 let SH = null; // self-hosted adapter (Docker / desktop)
+// Usage counts for the admin's Statistics (Docker server with accounts only): feature names and counts, nothing you typed.
+const track = (() => {
+  let q = {}, t = null;
+  const send = keepalive => { t = null; const e = q; q = {}; if (Object.keys(e).length) shFetch("api/stats", { method: "POST", keepalive, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ e }) }).catch(() => { }); };
+  addEventListener("pagehide", () => { if (t) { clearTimeout(t); send(true); } });
+  return (name, n = 1) => {
+    if (!SH || !SH.health.accounts || !SH.health.user) return;
+    q[name] = (q[name] || 0) + n;
+    if (!t) t = setTimeout(() => send(false), 20000);
+  };
+})();
 const cap = name => SH ? Promise.resolve(SH[name] || null) : CL ? CL.use(name).catch(() => null) : Promise.resolve(null);
 const S = { db: null, uid: null, canEdit: null, assets: null, sample: null, sampleImages: false, downloads: null, builtinOk: true };
 const OFFICIAL_PDF = "https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf";
@@ -412,7 +423,7 @@ function runSearch() {
   if (rr.total) box.innerHTML += `<h3 style="margin-top:24px">Steward resources <span class="mute small" style="font-weight:400">${rr.total} match${rr.total === 1 ? "" : "es"} · links to other sites</span></h3>` + rr.items.map(resItemHtml).join("") + (rr.total > rr.items.length ? `<p><a href="#resources" data-rq="${esc(q)}">See all ${rr.total} in Resources</a></p>` : "");
   hlTerms = terms;
 }
-$("#sform").addEventListener("submit", e => { e.preventDefault(); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
+$("#sform").addEventListener("submit", e => { e.preventDefault(); track("search"); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
 $("#fKind").addEventListener("change", runSearch);
 $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-sid]"); if (a) { e.preventDefault(); openStarter(a.dataset.sid); } }); $("#fArt").addEventListener("change", runSearch);
 
@@ -459,6 +470,7 @@ function savePassage(p) {
   const ex = SAVED.all().find(s => s.key === p.key && s.edition === p.edition);
   if (ex) { toast("Already saved"); return; }
   SAVED.put({ id: uid(), ...p, note: "", created: Date.now() });
+  track("passage_saved");
   refreshSavedKeys(); toast("Saved — see the Saved tab");
   let el = tools.closest(".blk"); if (el && el.classList.contains("grp")) el = el.querySelector(".blk");
   if (el && !el.querySelector(".bm")) el.insertAdjacentHTML("afterbegin", `<span class="bm">★</span>`);
@@ -494,7 +506,7 @@ const tplOf = g => TEMPLATES.find(t => t.id === g.tpl) || TEMPLATES[TEMPLATES.le
 function newGrievance(tplId) {
   const t = TEMPLATES.find(x => x.id === tplId) || TEMPLATES[TEMPLATES.length - 1];
   const g = { id: uid(), tpl: t.id, title: t.name, status: "Draft", created: Date.now(), grievant: "", craft: "", station: "", steward: "", supervisor: "", gnum: "", dIncident: "", dLearned: "", dInfA: "", dForA: "", issue: t.issue, facts: "", contentions: "", remedy: t.remedy.map((r, i) => `${i + 1}. ${r}`).join("\n"), docs: t.docs.map(d => ({ t: d, done: false })), cites: [], notes: "" };
-  GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); return g;
+  GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); track("grievance_new"); return g;
 }
 // ---- matching grievance starters to a passage ----
 const ST_STOP = new Set("the and for are was were may not any all this that these those from shall will which who whom their there other such its into than more each has have had been being under upon also only must can could would should when where what with within without between after before during per our your his her they them she him use used see section article page paragraph provisions provision employee employees employer service postal usps nalc union management".split(" "));
@@ -619,7 +631,7 @@ function grievanceDocx(g) { // the same write-up as assemble(), as a Word file
   if (docs.length) { B.push({ type: "heading", text: "Documents / exhibits" }); docs.forEach((d, i) => B.push({ type: "text", text: `${i + 1}. ${d.t}` })); }
   return buildDocx(B, { title: g.title });
 }
-async function saveDocx(name, blob) { try { await S.downloads.save({ filename: fileBase(name) + ".docx", data: blob }); } catch (err) { toast("Download not saved"); } }
+async function saveDocx(name, blob) { track("docx_export"); try { await S.downloads.save({ filename: fileBase(name) + ".docx", data: blob }); } catch (err) { toast("Download not saved"); } }
 function infoRequest(g) {
   const t = tplOf(g);
   const docs = g.docs.length ? g.docs.map(d => d.t) : t.docs;
@@ -997,6 +1009,7 @@ function renderForms() {
 }
 async function uploadForms(files) {
   const prog = $("#fprog"); let added = 0; const skipped = [];
+  track("form_upload", files.length);
   for (const f of [...files].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))) {
     const ext = formExt(f.name);
     if (!FORM_TYPES[ext]) { skipped.push(f.name + " (not a PDF or .docx)"); continue; }
@@ -1244,6 +1257,7 @@ async function uploadLmous(files) {
   const list = [...files].filter(f => isPdfFile(f) || isImgFile(f)).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" }));
   const say = t => { const el = $("#lprog"); if (el) el.textContent = t; };
   if (!list.length) { say("Pick a PDF file."); return; }
+  track("lmou_upload", list.length);
   lUploading = true; let done = 0; const ub = $('[data-a="upload"]'); if (ub) ub.disabled = true;
   try {
     for (const f of list) {
@@ -1350,7 +1364,7 @@ function renderEd() {
     ${edList.map(x => `<div class="gitem"><b>${esc(x.title)}</b><span class="row">${canAdmin ? `<button class="btn sm" data-use="${esc(x.id)}" ${EDKEY === x.id ? "disabled" : ""}>Use</button><button class="btn sm" data-edel="${esc(x.id)}">Remove</button>` : ""}</span><span class="mute small">${esc(x.built || "")} · ${x.where === "device" ? "this device only" : "shared"}</span></div>`).join("")}
   </div>
   <h3>Backup</h3>${backupHtml()}
-  ${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">JCAM Reader ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
+  ${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">Steward Helper ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
   if (SH && SH.health.user) import("./auth.js").then(m => { const b = $("#acctbox"); if (b) m.renderAccount(b, SH.health, toast); });
   if (SH) { loadSnapshots(); if (SH.health.updateCheck) getUpdates().then(u => { const m = $("#updmsg"); if (m) m.innerHTML = updText(u); }); }
 }
@@ -1665,7 +1679,7 @@ async function restoreFile(file) {
     if (!S.db && !SH && b.lmous && Array.isArray(b.lmous.lmous)) { for (const l of b.lmous.lmous) if (l && typeof l.id === "string" && !lmous.some(x => x.id === l.id)) { lmous.push(l); lmouPages[l.id] = (b.lmous.lmouPages || {})[l.id] || []; n++; } lmouLocalSave(); rebuildLmouDocs(); }
     refreshSavedKeys(); toast(n ? `Imported ${n} item${n === 1 ? "" : "s"}` : "Nothing new to import"); return;
   }
-  toast(b && b.format === "jcam-backup" ? "Full backups can only be restored in the self-hosted or desktop app." : "That isn't a JCAM Reader backup file.");
+  toast(b && b.format === "jcam-backup" ? "Full backups can only be restored in the self-hosted or desktop app." : "That isn't a Steward Helper backup file.");
 }
 $("#v-ed").addEventListener("change", e => {
   if ((e.target.id === "bkfile" || e.target.id === "myfile") && e.target.files[0]) { restoreFile(e.target.files[0]); e.target.value = ""; }
@@ -1722,7 +1736,7 @@ async function showUpdateNotice() {
   const u = await getUpdates(); if (!u || u.disabled) return;
   const dismissed = LS.get("jcam.dismissed", []);
   const items = [];
-  if (u.app && u.app.newer && !dismissed.includes("app-" + u.app.latest)) items.push({ key: "app-" + u.app.latest, html: `JCAM Reader ${esc(u.app.latest)} is out. ${howToUpdate(u)}` });
+  if (u.app && u.app.newer && !dismissed.includes("app-" + u.app.latest)) items.push({ key: "app-" + u.app.latest, html: `Steward Helper ${esc(u.app.latest)} is out. ${howToUpdate(u)}` });
   if (u.jcam && safeLink(u.jcam.url) && !dismissed.includes("jcam-" + u.jcam.year)) items.push({ key: "jcam-" + u.jcam.year, html: `A ${esc(u.jcam.year)} JCAM appears to be on nalc.org. <a href="#settings" data-jcam="${esc(u.jcam.url)}">Load it in Settings</a>` });
   for (const it of items) {
     const n = document.createElement("div"); n.className = "notice"; n.setAttribute("role", "status");
@@ -1737,6 +1751,7 @@ async function showUpdateNotice() {
 // ---------- router ----------
 let view = "";
 function setView(v) {
+  if (v !== view) track("view:" + v);
   view = v;
   $$(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
   $$("#tabs a").forEach(a => { if (a.dataset.v === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
@@ -1799,6 +1814,42 @@ function route() {
 }
 window.addEventListener("hashchange", () => { route(); });
 $("#edBadge").addEventListener("click", () => { location.hash = "settings"; });
+// ---- Contact us ----
+// On a Docker server with email set up, the message is sent from inside the app (replies go to the sender's
+// account email). Anywhere else (desktop app, no email set up) it opens the person's own email program.
+const CONTACT = "stewardhelper@gmail.com";
+$("#contactBtn").addEventListener("click", () => {
+  const inApp = !!(SH && SH.health.accounts && SH.health.user && SH.health.mail);
+  let d = $("#contactDlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "contactDlg"; d.className = "contact"; document.body.append(d); }
+  d.innerHTML = `<form class="cform" method="dialog">
+    <h2>Contact us</h2>
+    <p class="mute small" style="margin:0">Questions, problems, ideas: tell the people who make Steward Helper. ${inApp ? `We'll reply to <b>${esc(SH.health.user.email)}</b>.` : `This opens your email program with a message to <b>${CONTACT}</b>.`} Please don't include grievants' personal details.</p>
+    <label>About<select name="topic"><option>Question</option><option value="Problem">Problem or something broken</option><option>Idea</option><option>Other</option></select></label>
+    <label>Message<textarea name="message" maxlength="5000" required></textarea></label>
+    <p class="small" id="cmsg" role="status" style="margin:0"></p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn pri" value="send">${inApp ? "Send" : "Open my email"}</button></div>
+  </form>`;
+  const f = d.querySelector("form");
+  f.addEventListener("submit", async e => {
+    if (e.submitter && e.submitter.value === "cancel") return;
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f)), btn = e.submitter, msg = d.querySelector("#cmsg");
+    const ver = SH ? " " + (SH.health.version || "") : "";
+    if (!inApp) {
+      location.href = `mailto:${CONTACT}?subject=${encodeURIComponent("Steward Helper " + v.topic.toLowerCase())}&body=${encodeURIComponent(v.message + "\n\n— Steward Helper" + ver)}`;
+      d.close(); return;
+    }
+    btn.disabled = true; msg.textContent = "Sending…";
+    try {
+      const r = await shFetch("api/contact", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic: v.topic, message: v.message }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message || "Something went wrong (HTTP " + r.status + ").");
+      d.close(); toast("Message sent. Thank you!");
+    } catch (err) { msg.textContent = err.message.replace(/([^.!?])$/, "$1.") + ` You can also email ${CONTACT}.`; btn.disabled = false; }
+  });
+  d.showModal(); d.querySelector("textarea").focus();
+});
 
 // ---------- start ----------
 const prog = (g, t) => { const bar = $("#lbar"); if (!bar) return; bar.style.width = (t ? 100 * g / t : Math.min(95, g / 15000)) + "%"; $("#lmsg").textContent = `${(g / 1048576).toFixed(1)} MB${t ? " of " + (t / 1048576).toFixed(1) + " MB" : ""}`; };

@@ -1,19 +1,23 @@
-// JCAM Reader desktop app: runs the same server as the Docker image on 127.0.0.1 and shows it in a window.
+// Steward Helper desktop app: runs the same server as the Docker image on 127.0.0.1 and shows it in a window.
 const { app, BrowserWindow, shell, Menu, session } = require("electron");
 const path = require("node:path");
+const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 
 // Portable build: keep data next to the .exe so the app can live on a USB stick.
 function dataDir() {
   if (process.env.JCAM_DATA) return process.env.JCAM_DATA;
-  if (process.env.PORTABLE_EXECUTABLE_DIR) return path.join(process.env.PORTABLE_EXECUTABLE_DIR, "JCAM Reader Data");
+  if (process.env.PORTABLE_EXECUTABLE_DIR) {
+    const old = path.join(process.env.PORTABLE_EXECUTABLE_DIR, "JCAM Reader Data"); // the app's name before 1.5.0
+    return fs.existsSync(old) ? old : path.join(process.env.PORTABLE_EXECUTABLE_DIR, "Steward Helper Data");
+  }
   return path.join(app.getPath("userData"), "data");
 }
 
 // Web links (steward resources live on many union sites) open in the system browser; other schemes
-// (file:, custom app protocols) are ignored. http links are allowed because some branch sites lack https.
-const openExternal = u => { try { const x = new URL(u); if ((x.protocol === "https:" || x.protocol === "http:") && !x.username && !x.password) shell.openExternal(x.href); } catch { } };
+// (file:, custom app protocols) are ignored, except the Contact us email address. http links are allowed because some branch sites lack https.
+const openExternal = u => { try { const x = new URL(u); if (((x.protocol === "https:" || x.protocol === "http:") && !x.username && !x.password) || (x.protocol === "mailto:" && x.pathname === "stewardhelper@gmail.com")) shell.openExternal(x.href); } catch { } };
 
 let origin = "";
 async function boot() {
@@ -31,7 +35,7 @@ async function boot() {
 function createWindow(url) {
   const win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 360, minHeight: 480,
-    title: "JCAM Reader",
+    title: "Steward Helper",
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: true, webviewTag: false, navigateOnDragDrop: false }
   });
@@ -45,6 +49,9 @@ function createWindow(url) {
   win.loadURL(url);
   return win;
 }
+
+// The app was called JCAM Reader before 1.5.0: keep using that folder (data, window state) if it's there.
+{ const old = path.join(app.getPath("appData"), "JCAM Reader"); if (fs.existsSync(old)) app.setPath("userData", old); }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

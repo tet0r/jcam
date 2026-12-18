@@ -3,7 +3,7 @@
   "version": "1.4.0",
   "private": true,
   "type": "module",
-  "description": "Self-hosted server for the JCAM Reader & Grievance Helper",
+  "description": "Self-hosted server for Steward Helper",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

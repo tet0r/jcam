@@ -12,6 +12,12 @@ services:
     environment:
       # Not needed with accounts. An extra shared password asked before the sign-in page.
       # JCAM_PASSWORD: ""
+      # Recommended: the master key that unlocks everyone's encrypted data, at least 20 characters
+      # (e.g. from: openssl rand -base64 32). Keep a copy somewhere safe: without it the data can't be opened.
+      # Without it, the server keeps a key in secret.key inside the data volume.
+      # JCAM_SECRET_KEY: ""
+      # Optional: your time zone for the daily counts in Statistics.
+      # TZ: America/Los_Angeles
       # Set to "off" for no accounts (one shared space); then set JCAM_PASSWORD instead.
       # JCAM_ACCOUNTS: "off"
       # Optional: turns on grievance drafting and photo transcription.

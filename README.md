@@ -1,4 +1,4 @@
-# JCAM Reader
+# Steward Helper
 
 A steward's reader for the NALC–USPS **Joint Contract Administration Manual (JCAM)**. It gives you readable articles, fast search, saved passages and local MOUs. It also has a grievance workbench with deadlines, checklists and Word (.docx) downloads.
 
@@ -23,7 +23,7 @@ Pick one of the two options below.
 ### Option 1: Desktop app (easiest)
 
 1. Go to [Releases](https://github.com/tet0r/jcam/releases/latest) and download the file for your computer:
-   - **Windows**: `JCAM-Reader-<version>-portable.exe`. Nothing to install: just run it. It also runs from a USB stick.
+   - **Windows**: `Steward-Helper-<version>-portable.exe`. Nothing to install: just run it. It also runs from a USB stick.
    - **Mac**: the `.dmg`. The first time you open the app, right-click it and choose **Open**.
    - **Linux**: the `.AppImage`.
 2. Open the app and go to **Settings → Download and read**. This fetches the official JCAM from nalc.org and sets up the reader. It takes about a minute.
@@ -80,7 +80,21 @@ Change the port line in `docker-compose.yml` to `"8080:8080"` and run `docker co
 - **Members**: read everything, and keep their own grievances and saved passages. They can also upload their own local MOUs and forms. Everything a member keeps or uploads is theirs alone: nobody else sees it, admins included. The local MOUs and forms the server shares with everyone can only be changed by an admin. Each member can upload up to 1 GB.
 - **Adding people**: in **Settings → Users**, add someone with a password you give them, or leave the password blank to email them a link to choose their own.
 - **Signups and password resets** need email. In **Settings → Email and signups**, enter your mail provider's SMTP details (for Gmail: `smtp.gmail.com`, port 465, SSL on, and an [app password](https://support.google.com/accounts/answer/185833)) and the address people use to reach the app. Then you can turn on signups: people create an account, confirm their email, and are in as members. Anyone can reset a forgotten password by email.
+- **Statistics**: admins see how the app is used in **Settings → Statistics**: how many people are active, the most used features and the most visited sections. Only counts are kept, never what anyone searched for, wrote or uploaded. Days follow the server's clock; set `TZ` (e.g. `America/Los_Angeles`) to count by your time zone.
+- **Contact us**: the button at the top sends a message to the Steward Helper team at stewardhelper@gmail.com through the server's email, with the sender's address to reply to. Without email set up (and in the desktop app) it opens the person's own email program instead.
 - The desktop app has no accounts: it is for one person on one computer.
+
+### Encryption (Docker)
+
+Everything people keep and upload on the server is encrypted on disk: grievances, saved passages, local MOUs, forms and files, including file names. Each person has their own key; shared content has a shared key. Copies of someone's data in snapshots and backup files stay locked with their key, and deleting a person deletes their key. A forgotten password doesn't lose anything: an email reset keeps everything.
+
+All those keys are locked with one **master key**. On first start the server makes one and saves it as `secret.key` in the data folder. That works, but anyone with a copy of the whole data folder has the key too. To keep it apart, set your own:
+
+1. Make a long random value, for example with `openssl rand -base64 32`, or a 40-character password from a password manager.
+2. Add it to the stack's environment as `JCAM_SECRET_KEY` (in Portainer: the stack's **Environment variables**), and redeploy. The server switches over and deletes `secret.key`.
+3. **Keep a copy of it somewhere safe**, such as a password manager. Without it, nobody's data can be opened, and there is no way to recover it.
+
+If the key is missing or wrong, the server won't start rather than risk damaging data: put back the value you used before. To move to another server, copy the whole data volume and use the same `JCAM_SECRET_KEY`. The desktop app doesn't encrypt: its data stays on that person's own computer, where Windows or macOS disk encryption (BitLocker, FileVault) protects it.
 
 ### Server settings
 
@@ -90,6 +104,8 @@ Change the port line in `docker-compose.yml` to `"8080:8080"` and run `docker co
 | `JCAM_DATA` | `/data` | Where everything is stored |
 | `JCAM_PASSWORD` | – | An extra shared password the browser asks for before the sign-in page (any username). Not needed with accounts; leave it unset. |
 | `JCAM_USER_QUOTA_MB` | `1024` | How much each member can upload (their own LMOUs and forms). Admins aren't limited. |
+| `JCAM_SECRET_KEY` | – | The master key for encryption, at least 20 characters. See [Encryption](#encryption-docker). Keep a copy: data can't be opened without it. |
+| `TZ` | UTC | Time zone used for the daily counts in Statistics, e.g. `America/Los_Angeles` |
 | `JCAM_ACCOUNTS` | on | `off` turns user accounts off: one shared space, as before 1.4. Then protect it with `JCAM_PASSWORD`. |
 | `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. With accounts off and no password, the server answers only to IP addresses and local names unless the name is listed here. |
 | `ANTHROPIC_API_KEY` | – | Turns on AI features. You can also paste a key in Settings, or sign in with `ant auth login` on the host. |

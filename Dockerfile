@@ -12,7 +12,7 @@ RUN apk upgrade --no-cache
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 COPY --from=deps /deps/node_modules ./node_modules
-COPY server/server.js server/resources.js server/docx.js server/accounts.js server/healthcheck.js ./
+COPY server/server.js server/resources.js server/docx.js server/accounts.js server/stats.js server/vault.js server/healthcheck.js ./
 COPY web /app/web
 # Grievance starters (.docx) added to the Grievances tab on first start
 COPY starters /app/starters

@@ -1,6 +1,6 @@
 # Security
 
-JCAM Reader holds grievance details, so treat its data like any other personnel file.
+Steward Helper holds grievance details, so treat its data like any other personnel file.
 
 ## Reporting a problem
 
@@ -17,6 +17,9 @@ Please report security issues privately through GitHub: **Security → Report a 
 - **Email links** (confirm email, reset password, invite) are single-use, stored as hashes, and expire (2 days; 1 hour for resets). They use the site address the admin set, never the address in the request, so a forged Host header can't redirect them. Signup and reset answers are the same whether or not an account exists.
 - **Rate limits.** 10 wrong passwords per account, or 20 per address, lock sign-in for 15 minutes. (Behind a reverse proxy every visitor shares the proxy's address.) Sign-in, signup and reset requests are limited per address, and emails per address and per account.
 - The SMTP password, like the API key, is stored only in `settings.json` (mode 600), never sent to the browser and never included in backups.
+- **Encryption at rest.** Each person's documents (grievances, saved passages, their own LMOUs and forms) and the files they upload, file names included, are encrypted with AES-256-GCM under a random key of their own. Shared content uses a separate shared key. The path or file id is bound in as associated data, so encrypted items can't be swapped around. The per-person keys are stored in `keys.json`, each encrypted with a master key taken from `JCAM_SECRET_KEY` (stretched with scrypt) or, if that isn't set, from a random `secret.key` in the data folder. `db.json`, snapshots and uploaded files on disk are all encrypted. In a downloaded backup file, shared content is readable (so it can be moved to a new server) but each person's own data stays encrypted with their key. Deleting a person deletes their key, so their data in older snapshots and backups can't be opened any more. A wrong or missing master key stops the server instead of writing anything. Limits: the running server holds the keys in memory and decrypts data to serve it, so someone who controls the server (or the container and its environment) can read the data. The encryption protects copies of the disk, volume and backups. Keep `JCAM_SECRET_KEY` outside the data volume to get that protection.
+- **Usage statistics** keep only feature names and counts per day, and which accounts were active, in `stats.json` (mode 600). No search words, text, file names or page addresses are recorded.
+- **Contact us** messages are sent by the server's own email to a fixed address (stewardhelper@gmail.com, or `JCAM_CONTACT_EMAIL`), with the signed-in person's email as Reply-To. They need a signed-in account and are limited to 5 an hour per account.
 - With accounts turned off (`JCAM_ACCOUNTS=off`), set `JCAM_PASSWORD`; wrong passwords are limited the same way. `JCAM_ALLOWED_HOSTS` restricts the host names the server answers to, which blocks DNS-rebinding attacks. With accounts off and no password or host list, the server answers only to IP addresses, `localhost`, single-word names and local names such as `.local` or `.lan`, so a web page can't reach it through a domain it controls.
 - Every API call must carry an `X-JCAM` header and come from the same origin, so other websites can't drive the API from your browser.
 - Strict security headers are sent: Content-Security-Policy, frame blocking, no referrer, nosniff, and others.
@@ -29,7 +32,8 @@ Please report security issues privately through GitHub: **Security → Report a 
 **Desktop app**
 - The desktop app has no user accounts: the accounts code isn't included in it.
 - The built-in server listens on 127.0.0.1 only and requires a fresh random secret, created at each launch and sent by the app window as a cookie. Other programs and web pages can't use it, even on the same computer.
-- The window is sandboxed with context isolation and no Node.js access. It can't navigate away from the app, and it opens only https links to known sites in your browser. All device permissions are denied.
+- The window is sandboxed with context isolation and no Node.js access. It can't navigate away from the app. It opens only web links in your browser, plus a `mailto:` link to the Contact us address in your email program. All device permissions are denied.
+- The desktop app doesn't encrypt its data: it stays on that person's own computer. Use the operating system's disk encryption (BitLocker, FileVault).
 - Electron fuses are set: no `RunAsNode`, no `NODE_OPTIONS`, no inspector flags, ASAR integrity checked, and cookies encrypted.
 
 **Supply chain**
@@ -37,4 +41,4 @@ Please report security issues privately through GitHub: **Security → Report a 
 - Docker images are published with build provenance and an SBOM. Desktop releases include `SHA256SUMS.txt`.
 
 **Backups**
-- Full backups contain grievance details. Store them as carefully as the server itself.
+- Server backup files contain shared content readably, and each person's own data encrypted. Desktop backups and members' "Download my data" files are not encrypted. Store them all as carefully as the server itself.

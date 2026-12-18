@@ -34,7 +34,7 @@ export function authGate(health) {
     const back = `<p class="small"><a href="#signin" data-go="signin">Back to sign in</a></p>`;
     const notice = note ? `<p class="authnote" role="status">${note}</p>` : "";
     let h = "";
-    if (screen === "setup") h = `<h1>Set up JCAM Reader</h1><p class="mute">Create the admin account. The admin manages users and the shared content (LMOUs, forms, starters, the JCAM edition and settings). The grievances and saved passages already on this server become the admin's.</p>${notice}
+    if (screen === "setup") h = `<h1>Set up Steward Helper</h1><p class="mute">Create the admin account. The admin manages users and the shared content (LMOUs, forms, starters, the JCAM edition and settings). The grievances and saved passages already on this server become the admin's.</p>${notice}
       <form data-f="setup">${field("Setup code (printed in the server's log)", "code", "text", 'autocomplete="off" required autocapitalize="characters" spellcheck="false"')}${field("Your name", "name", "text", 'autocomplete="name"')}${field("Email", "email", "email", 'autocomplete="email" required')}${field("Password", "password", "password", 'autocomplete="new-password" required minlength="10"')}${field("Password again", "password2", "password", 'autocomplete="new-password" required')}${PW_HINT}<button class="btn pri">Create admin account</button></form>
       <p class="small mute">On Docker, run <code>docker compose logs jcam</code>, or open the container's Logs in Portainer.</p>`;
     else if (screen === "signin") h = `<h1>Sign in</h1>${notice}
@@ -51,7 +51,7 @@ export function authGate(health) {
     else if (screen === "reset") h = `<h1>Choose a new password</h1>${notice}
       <form data-f="reset">${field("New password", "password", "password", 'autocomplete="new-password" required minlength="10"')}${field("New password again", "password2", "password", 'autocomplete="new-password" required')}${PW_HINT}<button class="btn pri">Save password</button></form><p class="small mute">This signs your account out on every other device.</p><p class="small"><a href="#forgot" data-go="forgot">Send me a new link</a> · <a href="#signin" data-go="signin">Sign in</a></p>`;
     else if (screen === "verify") h = `<h1>Confirming your email…</h1>${notice}${note ? back : ""}`;
-    box.innerHTML = `<div class="authcard"><div class="authbrand">JCAM Reader</div>${h}</div>`;
+    box.innerHTML = `<div class="authcard"><div class="authbrand">Steward Helper</div>${h}</div>`;
     const first = box.querySelector("input:not([value]), input[value='']") || box.querySelector("input");
     if (first) first.focus();
   };
@@ -96,6 +96,11 @@ export function renderAccount(box, health, toast) {
   ${admin ? `<h3>Users</h3><div class="card"><div id="ulist" class="small mute">Loading…</div>
     <details style="margin-top:12px"><summary class="small">Add a user</summary><form class="form" data-f="adduser" style="margin-top:10px">${field("Email", "email", "email", "required")}${field("Name", "name")}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${field("Password", "password", "password", 'autocomplete="new-password" placeholder="Leave blank to email an invite"')}<div style="align-self:end"><button class="btn pri">Add user</button></div></form>
     <p class="small mute">Members can read everything and keep their own grievances and saved passages. Admins can also change shared content, settings and users. Leave the password blank to email them a link to choose their own (needs email set up below).</p></details></div>
+  ${health.encryption ? `<h3>Encryption</h3><div class="card"><p class="small" style="margin:0">Each person's grievances, saved passages, LMOUs, forms and uploaded files are encrypted on this server with their own key, and shared content with a shared key. No one can read someone else's data through the app, and their data stays locked in backup files.</p>
+    <p class="small" style="margin:8px 0 0">${health.encryption === "env"
+      ? "✓ The master key comes from <code>JCAM_SECRET_KEY</code>, kept apart from the data. Keep a copy of it somewhere safe: without it, no one's data can be opened."
+      : "<b>Tip:</b> the master key is in <code>secret.key</code> inside the data folder, so a copy of the whole folder includes it. Set <code>JCAM_SECRET_KEY</code> in the stack's environment (see the README) to keep it apart; the server switches over on its next start."}</p></div>` : ""}
+  <h3>Statistics</h3><div class="card" id="statbox"><p class="small mute">Loading…</p></div>
   <h3>Email and signups</h3><div class="card" id="mailcfg"><p class="small mute">Loading…</p></div>` : ""}`;
 
   const users = async () => {
@@ -123,7 +128,7 @@ export function renderAccount(box, health, toast) {
           ${field("Port", "port", "number", `value="${esc(s.port)}" placeholder="587" min="1" max="65535"`)}
           ${field("Username", "user", "text", `value="${esc(s.user)}" autocomplete="off" spellcheck="false"`)}
           ${field("Password", "pass", "password", `autocomplete="new-password" placeholder="${s.passSaved ? "Saved — type to replace" : ""}"`)}
-          ${field("From address", "from", "text", `value="${esc(s.from)}" placeholder="JCAM Reader <you@example.org>"`)}
+          ${field("From address", "from", "text", `value="${esc(s.from)}" placeholder="Steward Helper <you@example.org>"`)}
           <label class="chk" style="align-self:end"><input type="checkbox" name="secure"${s.secure ? " checked" : ""}><span>SSL/TLS (usually port 465)</span></label>
           <div style="align-self:end" class="row"><button class="btn pri">Save</button><button class="btn" type="button" data-a="testmail"${c.mailReady ? "" : " disabled"}>Send a test email</button></div>
         </form>
@@ -131,7 +136,12 @@ export function renderAccount(box, health, toast) {
         <label class="chk" style="margin-top:8px"><input type="checkbox" id="signups"${c.signups ? " checked" : ""}${c.mailReady ? "" : " disabled"}><span>Let people create their own accounts. They confirm their email, then they're in as members. ${c.mailReady ? "" : "(Set up email first.)"}</span></label>`;
     } catch (err) { el.textContent = err.message; }
   };
-  users(); mailcfg();
+  const statsView = async () => {
+    const el = box.querySelector("#statbox"); if (!el) return;
+    const days = +(el.dataset.days || 30);
+    try { renderStats(el, await call("api/admin/stats?days=" + days, null, "GET"), days); } catch (err) { el.textContent = err.message; }
+  };
+  users(); mailcfg(); statsView();
 
   box.onclick = async e => {
     const b = e.target.closest("button"); if (!b) return;
@@ -150,6 +160,7 @@ export function renderAccount(box, health, toast) {
   box.onchange = async e => {
     const t = e.target;
     if (t.dataset.role) { try { await call("api/admin/users/" + t.dataset.role, { role: t.value }); toast("Role changed"); } catch (err) { toast(err.message); } users(); }
+    if (t.id === "strange") { box.querySelector("#statbox").dataset.days = t.value; statsView(); return; }
     if (t.id === "signups") { try { await call("api/admin/config", { signups: t.checked }); toast(t.checked ? "Signups are on" : "Signups are off"); } catch (err) { toast(err.message); t.checked = !t.checked; } }
   };
   box.onsubmit = async e => {
@@ -167,4 +178,52 @@ export function renderAccount(box, health, toast) {
     } catch (err) { toast(err.message); }
     finally { btn.disabled = false; }
   };
+}
+
+// ---------- Statistics (admins) ----------
+const FEATURE_NAMES = {
+  signin: "Sign-ins", signup: "New accounts", ai: "Claude (AI) requests", search: "Searches", passage_saved: "Passages saved",
+  grievance_new: "Grievances started", docx_export: "Word documents made", lmou_upload: "LMOU files uploaded", form_upload: "Forms uploaded", contact: "Contact messages sent",
+};
+const PAGE_NAMES = {
+  "view:read": "Read", "view:search": "Search", "view:saved": "Saved", "view:griev": "Grievances", "view:lmou": "Local MOUs",
+  "view:forms": "Forms", "view:man": "Manuals", "view:res": "Resources", "view:ed": "Settings",
+};
+const num = n => Number(n || 0).toLocaleString();
+// One series per chart, so one color (the app's blue) and each bar labeled with its number: no legend needed.
+const barList = (rows, empty) => {
+  if (!rows.length) return `<p class="small mute">${empty}</p>`;
+  const max = Math.max(...rows.map(r => r[1]));
+  return `<div class="sbars">${rows.map(([label, n]) => `<div class="sbar" title="${esc(label)}: ${num(n)}"><span class="sbl">${esc(label)}</span><span class="sbt"><i style="width:${Math.max(1, Math.round(n / max * 100))}%"></i></span><span class="sbn">${num(n)}</span></div>`).join("")}</div>`;
+};
+function renderStats(el, r, days) {
+  const f = r.features || {};
+  const used = Object.entries(FEATURE_NAMES).map(([k, label]) => [label, f[k] || 0]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+  const pages = Object.entries(PAGE_NAMES).map(([k, label]) => [label, f[k] || 0]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+  // every day in the range, including quiet ones
+  const byDay = new Map((r.daily || []).map(d => [d.day, d]));
+  // walk back from the server's today (its days follow its own clock)
+  const today = Date.parse(r.today + "T00:00:00Z");
+  const span = days || Math.min(365, Math.max(1, Math.round((today - Date.parse(r.since + "T00:00:00Z")) / 86400000) + 1));
+  const daily = [];
+  for (let i = span - 1; i >= 0; i--) { const d = new Date(today - i * 86400000).toISOString().slice(0, 10); daily.push(byDay.get(d) || { day: d, actions: 0, people: 0 }); }
+  const peak = Math.max(1, ...daily.map(d => d.people));
+  const fmt = d => new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  const range = days ? `the last ${days} days` : "all time";
+  el.innerHTML = `<div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px"><p class="small mute" style="margin:0">How the app is used. Only counts are kept: never what people search for, write or upload. Counting started ${esc(fmt(r.since))}.</p>
+    <label class="small" style="display:flex;gap:6px;align-items:center">Show <select id="strange"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option><option value="0">All time</option></select></label></div>
+    <div class="stiles">
+      <div class="stile"><b>${num(r.users)}</b><span>accounts</span></div>
+      <div class="stile"><b>${num(r.activeToday)}</b><span>active today</span></div>
+      <div class="stile"><b>${num(r.active7)}</b><span>active this week</span></div>
+      <div class="stile"><b>${num(r.active30)}</b><span>active in 30 days</span></div>
+    </div>
+    <h4>People using the app each day <span class="mute small">(${range})</span></h4>
+    <div class="scols" role="img" aria-label="People active each day, ${esc(range)}">${daily.map(d => `<span title="${esc(fmt(d.day))}: ${d.people} ${d.people === 1 ? "person" : "people"}, ${num(d.actions)} actions"><i style="height:${d.people ? Math.max(4, Math.round(d.people / peak * 100)) : 0}%"></i></span>`).join("")}</div>
+    <div class="scolx small mute"><span>${esc(fmt(daily[0].day))}</span><span>peak ${peak} ${peak === 1 ? "person" : "people"}</span><span>${esc(fmt(daily[daily.length - 1].day))}</span></div>
+    <h4>Most used features <span class="mute small">(${range})</span></h4>${barList(used, "Nothing used yet in this period.")}
+    <h4>Most visited sections <span class="mute small">(${range})</span></h4>${barList(pages, "No visits yet in this period.")}
+    <h4>Most active people <span class="mute small">(${range})</span></h4>
+    ${r.top && r.top.length ? `<table class="stab"><thead><tr><th>Person</th><th>Actions</th></tr></thead><tbody>${r.top.map(u => `<tr><td>${esc(u.name || u.email)}${u.name ? ` <span class="mute">${esc(u.email)}</span>` : ""}</td><td>${num(u.actions)}</td></tr>`).join("")}</tbody></table>` : `<p class="small mute">No one yet in this period.</p>`}`;
+  el.querySelector("#strange").value = String(days);
 }

@@ -15,6 +15,8 @@ const newToken = () => crypto.randomBytes(32).toString("base64url");
 const scrypt = (pw, salt) => new Promise((ok, bad) => crypto.scrypt(String(pw).normalize("NFKC"), salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => e ? bad(e) : ok(k)));
 const cleanEmail = e => String(e || "").trim().toLowerCase();
 const cleanText = (s, n) => String(s || "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, n);
+// Where the Contact us button sends messages.
+const CONTACT_EMAIL = process.env.JCAM_CONTACT_EMAIL || "stewardhelper@gmail.com";
 export const passwordProblem = pw => typeof pw !== "string" || pw.length < 10 ? "Use at least 10 characters." : pw.length > 200 ? "That password is too long." : "";
 // A display name or email is put in plain-text emails and shown with textContent; this keeps them on one line.
 const oneLine = s => String(s || "").replace(/[\r\n]+/g, " ");
@@ -85,16 +87,16 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
     auth: smtp().user ? { user: smtp().user, pass: smtp().pass || "" } : undefined,
     connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000,
   });
-  const send = async (to, subject, text) => {
+  const send = async (to, subject, text, replyTo) => {
     if (!mailReady()) throw Object.assign(new Error("Email isn't set up on this server."), { status: 503 });
-    await transport().sendMail({ from: smtp().from, to, subject, text });
+    await transport().sendMail({ from: smtp().from, to, subject, text, ...(replyTo ? { replyTo } : {}) });
   };
   const link = (kind, t) => `${settings.siteUrl.replace(/\/+$/, "")}/#${kind}=${t}`;
   const hello = u => `Hello${u.name ? " " + oneLine(u.name) : ""},\n\n`;
   const mail = {
-    verify: (u, t) => send(u.email, "Confirm your email for JCAM Reader", `${hello(u)}Confirm your email address to finish setting up your JCAM Reader account:\n\n${link("verify", t)}\n\nThe link works once and expires in 2 days. If you didn't sign up, you can ignore this email.\n`),
-    reset: (u, t) => send(u.email, "Reset your JCAM Reader password", `${hello(u)}Someone (hopefully you) asked to reset the password for your JCAM Reader account. Choose a new password here:\n\n${link("reset", t)}\n\nThe link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email; your password hasn't changed.\n`),
-    exists: u => send(u.email, "You already have a JCAM Reader account", `${hello(u)}Someone tried to sign up for JCAM Reader with this email address, but it already has an account. If you've forgotten your password, reset it here:\n\n${settings.siteUrl.replace(/\/+$/, "")}/#forgot\n\nIf this wasn't you, you can ignore this email.\n`),
+    verify: (u, t) => send(u.email, "Confirm your email for Steward Helper", `${hello(u)}Confirm your email address to finish setting up your Steward Helper account:\n\n${link("verify", t)}\n\nThe link works once and expires in 2 days. If you didn't sign up, you can ignore this email.\n`),
+    reset: (u, t) => send(u.email, "Reset your Steward Helper password", `${hello(u)}Someone (hopefully you) asked to reset the password for your Steward Helper account. Choose a new password here:\n\n${link("reset", t)}\n\nThe link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email; your password hasn't changed.\n`),
+    exists: u => send(u.email, "You already have a Steward Helper account", `${hello(u)}Someone tried to sign up for Steward Helper with this email address, but it already has an account. If you've forgotten your password, reset it here:\n\n${settings.siteUrl.replace(/\/+$/, "")}/#forgot\n\nIf this wasn't you, you can ignore this email.\n`),
   };
   // Mail goes out after the reply, so how long the reply takes doesn't tell anyone whether an address has an account.
   const later = p => { Promise.resolve().then(p).catch(e => log("email failed:", e.message)); };
@@ -250,8 +252,22 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
       await saveSettings();
       return this.config();
     },
+    // A message from the Contact us button, to the app's makers. Replies go straight to the sender.
+    async contact(me, { topic, message }, version) {
+      if (!mailReady()) return [503, { code: "no_mail", message: "Email isn't set up on this server." }];
+      const t = ["Question", "Problem", "Idea", "Other"].includes(topic) ? topic : "Other";
+      const text = String(message || "").replace(/\r\n?/g, "\n").trim();
+      if (text.length < 2) return [400, { code: "invalid_argument", message: "Write a message first." }];
+      if (text.length > 5000) return [400, { code: "invalid_argument", message: "That message is too long (5,000 characters at most)." }];
+      const who = me.name ? `${oneLine(me.name)} <${me.email}>` : me.email;
+      try {
+        await send(CONTACT_EMAIL, `Steward Helper ${t.toLowerCase()} from ${oneLine(me.name || me.email)}`,
+          `${t} from ${who}\nServer: ${settings.siteUrl || "(no site address set)"} · Steward Helper ${version}\n\n${text}\n`, me.email);
+      } catch (err) { return [502, { code: "unavailable", message: "The message didn't send: " + err.message }]; }
+      return [200, { ok: true }];
+    },
     async testEmail(me) {
-      try { await send(me.email, "JCAM Reader test email", `${hello(me)}Email from your JCAM Reader server works.\n`); }
+      try { await send(me.email, "Steward Helper test email", `${hello(me)}Email from your Steward Helper server works.\n`); }
       catch (err) { return [502, { code: "unavailable", message: err.message }]; }
       return [200, { ok: true }];
     },

@@ -33,7 +33,7 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
   const users = () => Object.values(store.users);
   const byEmail = e => users().find(u => u.email === cleanEmail(e)) || null;
   const admins = () => users().filter(u => u.role === "admin" && !u.disabled);
-  const pub = u => u && { id: u.id, email: u.email, name: u.name || "", role: u.role, verified: !!u.verified, disabled: !!u.disabled, created: u.created, lastSeen: u.lastSeen || 0 };
+  const pub = u => u && { id: u.id, email: u.email, name: u.name || "", role: u.role, verified: !!u.verified, disabled: !!u.disabled, created: u.created, lastSeen: u.lastSeen || 0, guideSeen: !!u.guideSeen };
 
   // Until the first account exists, creating it needs this code from the server log, so whoever
   // reaches a fresh server first can't make themselves its admin.
@@ -190,7 +190,11 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
       await setPassword(u, password); endSessions(u.id, hashOf(raw)); // signs out every other device
       return [200, { ok: true }];
     },
-    profile(u, { name }) { u.name = cleanText(name, 80); persist(); return [200, { ok: true, user: pub(u) }]; },
+    profile(u, { name, guideSeen }) { // their name, and whether they've seen the Help guide that opens at first sign-in
+      if (name !== undefined) u.name = cleanText(name, 80);
+      if (guideSeen === true) u.guideSeen = true;
+      persist(); return [200, { ok: true, user: pub(u) }];
+    },
 
     // ---- admin ----
     list() { return [200, users().sort((a, b) => a.created - b.created).map(pub)]; },

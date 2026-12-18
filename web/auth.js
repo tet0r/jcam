@@ -187,7 +187,7 @@ const FEATURE_NAMES = {
 };
 const PAGE_NAMES = {
   "view:read": "Read", "view:search": "Search", "view:saved": "Saved", "view:griev": "Grievances", "view:lmou": "Local MOUs",
-  "view:forms": "Forms", "view:man": "Manuals", "view:res": "Resources", "view:ed": "Settings",
+  "view:forms": "Forms", "view:man": "Manuals", "view:res": "Resources", "view:ed": "Settings", "view:help": "Help",
 };
 const num = n => Number(n || 0).toLocaleString();
 // One series per chart, so one color (the app's blue) and each bar labeled with its number: no legend needed.

@@ -62,6 +62,7 @@ The app shows a notice when a new version is out.
 - **Resources**: a searchable index of steward material from [From A to Arbitration](https://fromatoarbitration.com/).
 - **Backups**: download everything as one file and restore it anywhere. Daily automatic snapshots.
 - **New JCAM editions**: load a new year's JCAM in Settings. It shows what changed, and your saved citations carry over.
+- **Help**: a built-in guide to every part of the app, always on the Help tab (or the **?** at the top). It opens by itself the first time each person signs in.
 - Light, dark and system themes.
 
 ## AI drafting (optional)

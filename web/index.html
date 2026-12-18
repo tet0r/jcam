@@ -34,8 +34,8 @@ a{color:var(--blue)}
 .brand{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
 .brand b{font:600 20px/1.1 "Source Serif 4",Georgia,serif}
 .edbtn{background:rgba(255,255,255,.14);border:0;border-radius:999px;color:#fff;padding:3px 10px;font-size:13px}
-#contactBtn{margin-left:auto}
-@media(max-width:600px){.brand{gap:8px}.brand b{font-size:18px}#edBadge{min-width:0;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}#contactBtn .cfull{display:none}}
+#helpBtn{margin-left:auto;text-decoration:none;font-weight:600}
+@media(max-width:600px){.brand{gap:8px}.brand b{font-size:18px;flex:none}#edBadge{min-width:0;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}#contactBtn .cfull{display:none}}
 /* tabs | search | empty: the search bar sits at the page centre, and moves right only when the tabs need the room */
 .navrow{display:grid;grid-template-columns:minmax(max-content,1fr) minmax(200px,480px) minmax(0,1fr);align-items:center;gap:8px 16px;min-width:0}
 .sbox{display:flex;gap:8px;margin-bottom:5px}
@@ -200,14 +200,23 @@ dialog.contact{border:1px solid var(--line);border-radius:10px;background:var(--
 dialog.contact::backdrop{background:rgba(0,0,0,.45)}
 dialog.contact h2{margin:0 0 6px}dialog.contact textarea{width:100%;min-height:160px;box-sizing:border-box}
 dialog.contact .cform{display:grid;gap:12px}dialog.contact label{display:grid;gap:4px}
+.guide{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px;align-items:start}
+.gnav{position:sticky;top:12px;display:grid;gap:2px}
+.gnav a{padding:7px 10px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:.95rem}
+.gnav a:hover{background:var(--panel)}.gnav a[aria-current]{background:var(--box);color:var(--blue);font-weight:600}
+.gbody{max-width:70ch}.gbody h2{margin-top:0}.gbody h3{margin:22px 0 6px}.gbody li{margin:4px 0}
+.glead{font-size:1.08rem}
+.gtab{border-collapse:collapse;margin:8px 0 12px;width:100%}.gtab th,.gtab td{text-align:left;vertical-align:top;padding:7px 10px;border-bottom:1px solid var(--line)}.gtab th{white-space:nowrap;font-weight:600;width:1%}
+.gtip{background:var(--box);border-left:3px solid var(--boxline);padding:10px 12px;border-radius:0 6px 6px 0}
+@media(max-width:760px){.guide{grid-template-columns:minmax(0,1fr);gap:12px}.gnav{position:static;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.gtab th{white-space:normal}}
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>Steward Helper</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button><button class="edbtn" id="contactBtn" aria-label="Contact us"><span aria-hidden="true">✉</span><span class="cfull"> Contact us</span></button></div>
+  <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>Steward Helper</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button><a class="edbtn" id="helpBtn" href="#help" aria-label="Help" title="Help">?</a><button class="edbtn" id="contactBtn" aria-label="Contact us"><span aria-hidden="true">✉</span><span class="cfull"> Contact us</span></button></div>
   <div class="navrow">
   <nav class="tabs" id="tabs">
-    <a href="#read" data-v="read">Read</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#forms" data-v="forms">Forms</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a>
+    <a href="#read" data-v="read">Read</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#forms" data-v="forms">Forms</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a><a href="#help" data-v="help">Help</a>
   </nav>
   <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
   </div>
@@ -230,6 +239,7 @@ dialog.contact .cform{display:grid;gap:12px}dialog.contact label{display:grid;ga
     <section class="view" id="v-forms"><div class="wrap" style="max-width:860px" id="fwrap"></div></section>
 <section class="view" id="v-man"><div class="wrap" style="max-width:860px" id="mwrap"></div></section>
 <section class="view" id="v-res"><div class="wrap" style="max-width:860px" id="rwrap"></div></section>
+    <section class="view" id="v-help"><div class="wrap" style="max-width:980px" id="hwrap"></div></section>
     <section class="view" id="v-ed"><div class="wrap" style="max-width:860px" id="edwrap"></div></section>
   </main>
 </div>

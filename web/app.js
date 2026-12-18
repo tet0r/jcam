@@ -3,6 +3,7 @@ import { parseJcam, editionTitleFromDoc } from "./parser.js";
 import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
 import { parseManual, secId } from "./manual-parser.js";
 import { buildDocx } from "./docx-writer.js";
+import { guideTopics } from "./guide.js";
 
 {
 // ---------- theme: light / dark / system ----------
@@ -1784,6 +1785,7 @@ function route() {
     requestAnimationFrame(() => { if (t) { t.scrollIntoView({ block: "start" }); t.classList.remove("flash"); void t.offsetWidth; t.classList.add("flash"); } else window.scrollTo(0, 0); });
     return;
   }
+  if (h === "help" || h.startsWith("help/")) { setView("help"); renderHelp(h.slice(5)); return; }
   if (h === "settings" || h === "editions") { setView("ed"); renderEd(); return; }
   if (h === "resources") { setView("res"); renderRes(); return; }
   if (h === "manuals") { setView("man"); renderMan(); return; }
@@ -1814,6 +1816,29 @@ function route() {
 }
 window.addEventListener("hashchange", () => { route(); });
 $("#edBadge").addEventListener("click", () => { location.hash = "settings"; });
+// ---- Help: the guide (guide.js) ----
+// Opens by itself the first time someone signs in (with accounts, remembered on their account, so it
+// shows once per person rather than once per device); otherwise the first time the app opens here.
+function firstVisit() {
+  const u = SH && SH.health.accounts && SH.health.user;
+  if (u) {
+    if (u.guideSeen) return false;
+    u.guideSeen = true;
+    shFetch("api/auth/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ guideSeen: true }) }).catch(() => { });
+    return true;
+  }
+  if (LS.get("sh.guideSeen", false)) return false;
+  LS.set("sh.guideSeen", true); return true;
+}
+function renderHelp(id) {
+  const c = { server: !!SH, desktop: !!SH && SH.health.flavor === "desktop", accounts: !!(SH && SH.health.accounts && SH.health.user), ai: !!S.sample };
+  const T = guideTopics(c), i = Math.max(0, T.findIndex(t => t.id === id)), t = T[i];
+  $("#hwrap").innerHTML = `<div class="guide">
+    <nav class="gnav" aria-label="Help topics">${T.map(x => `<a href="#help/${x.id}"${x === t ? ' aria-current="page"' : ""}>${esc(x.title)}</a>`).join("")}</nav>
+    <article class="gbody"><p class="mute small" style="margin:0 0 4px">Help</p><h2>${esc(t.title)}</h2>${t.html}</article></div>`;
+  window.scrollTo(0, 0);
+}
+
 // ---- Contact us ----
 // On a Docker server with email set up, the message is sent from inside the app (replies go to the sender's
 // account email). Anywhere else (desktop app, no email set up) it opens the person's own email program.
@@ -1881,6 +1906,7 @@ async function start() {
   $("#loading") && $("#loading").remove();
   refreshSavedKeys();
   loadManuals();
+  if (firstVisit()) history.replaceState(null, "", "#help"); // the guide opens the first time someone signs in
   route();
   if (!SH) connect();
   else if (SH.health.updateCheck) setTimeout(showUpdateNotice, 2500);

@@ -1,0 +1,150 @@
+// The Help guide: how each part of Steward Helper works. Opened from the Help tab, and automatically
+// the first time someone signs in (or, without accounts, the first time the app is opened on a device).
+// Topics are shown only where they apply: c = { server, accounts, desktop, ai }.
+// Written for regular users only: nothing about running the server or admin settings.
+
+const tip = t => `<p class="gtip">${t}</p>`;
+
+export function guideTopics(c) {
+  const T = [];
+  const add = (id, title, html, show = true) => { if (show) T.push({ id, title, html }); };
+
+  add("welcome", "Welcome", `
+    <p class="glead">Steward Helper puts the JCAM, your local MOUs, forms and manuals in one place, and helps you build grievances that are cited, on time and ready to file.</p>
+    <p>Here is what each tab along the top is for:</p>
+    <table class="gtab">
+      <tr><th>Read</th><td>The JCAM, article by article, with the contract language in shaded boxes.</td></tr>
+      <tr><th>Saved</th><td>Passages you've saved, with your notes.</td></tr>
+      <tr><th>Grievances</th><td>Your grievance workbench: facts, deadlines, citations, documents and the write-up.</td></tr>
+      <tr><th>Local MOUs</th><td>Your branch's LMOUs, shown just as they were printed.</td></tr>
+      <tr><th>Forms</th><td>PS forms, information requests and other paperwork you use often.</td></tr>
+      <tr><th>Manuals</th><td>The ELM, M-39 and M-41, readable and searchable next to the JCAM.</td></tr>
+      <tr><th>Resources</th><td>An index of steward material from From A to Arbitration.</td></tr>
+      <tr><th>Settings</th><td>${c.accounts ? "Your account, appearance, editions and your own data." : "Appearance, editions and backups."}</td></tr>
+      <tr><th>Help</th><td>This guide. Come back any time.</td></tr>
+    </table>
+    <p>The search box at the top searches everything at once.</p>
+    ${tip("Steward Helper is not affiliated with or endorsed by the NALC or the USPS. Always check a citation against the official JCAM before you rely on it.")}`);
+
+  add("reading", "Reading the JCAM", `
+    <p>Open <b>Read</b> and pick an article from the list on the left. On a phone, tap <b>☰</b> to open the list. Type in <b>Filter articles</b> to find one by name.</p>
+    <ul>
+      <li><b>Shaded boxes</b> are National Agreement language. <b>Plain text</b> is the joint explanation the NALC and USPS agreed on.</li>
+      <li>Page numbers match the printed JCAM, so you can cite a page.</li>
+      <li>References to other articles are links. References to the ELM, M-39 or M-41 open the manual once it's loaded (see <a href="#help/manuals">Manuals</a>).</li>
+    </ul>
+    <h3>Tap a paragraph</h3>
+    <p>Tapping any paragraph shows four buttons:</p>
+    <table class="gtab">
+      <tr><th>☆ Save</th><td>Keeps the passage in <b>Saved</b>, where you can add a note.</td></tr>
+      <tr><th>Copy citation</th><td>Copies a reference such as “JCAM Article 8.5.G, page 8-17”.</td></tr>
+      <tr><th>Copy quote</th><td>Copies the text with its citation, ready to paste into a grievance or email.</td></tr>
+      <tr><th>+ Grievance</th><td>Cites the passage in a grievance you're working on, or starts a new one.</td></tr>
+    </table>
+    <p>The edition you're reading (for example “JCAM December 2025”) is shown next to the app's name. Tap it to see other editions.</p>`);
+
+  add("search", "Searching", `
+    <p>Type in the search box at the top and press Enter. Search covers the JCAM, your local MOUs, grievance starters and any manuals you've loaded.</p>
+    <table class="gtab">
+      <tr><th>overtime desired list</th><td>Passages with all of these words.</td></tr>
+      <tr><th>“penalty overtime”</th><td>Quotation marks find the exact phrase.</td></tr>
+      <tr><th>8.5.G</th><td>Jumps to that section.</td></tr>
+      <tr><th>p 15-3</th><td>Jumps to that page of the JCAM.</td></tr>
+    </table>
+    <p>Use the two menus above the results to narrow them: by kind of text (contract language only, JCAM explanation only, local MOUs, starters or a single manual) and by article.</p>
+    ${tip("Search finds words, not meanings. If nothing comes up, try a shorter or different word: “bypass” instead of “bypassed”, or “ODL” and “overtime desired list”.")}`);
+
+  add("saved", "Saved passages", `
+    <p>Everything you save with <b>☆ Save</b> is listed in <b>Saved</b>. For each one you can:</p>
+    <ul>
+      <li>add a <b>note</b> (why it matters, which grievance it's for),</li>
+      <li><b>Open</b> it in the JCAM to see what's around it,</li>
+      <li><b>Copy quote</b>, or <b>+ Grievance</b> to cite it,</li>
+      <li><b>Remove</b> it when you no longer need it.</li>
+    </ul>
+    <p>Saved passages are yours alone${c.accounts ? " and follow your account to any device you sign in on" : ""}.</p>`);
+
+  add("grievances", "Building a grievance", `
+    <h3>1. Start one</h3>
+    <p>Open <b>Grievances</b> and press <b>New grievance</b>. Pick a <b>starter</b> (a ready-made grievance for a common violation) or a basic template: overtime bypasses and limits, discipline, information requests, steward time, holiday scheduling, higher level pay, annual leave, past practice, crossing crafts, safety, bidding, or a blank one. Each template fills in an issue statement, a remedy and a checklist of documents to gather.</p>
+    <p>You can also press <b>+ Grievance</b> on any paragraph while reading or searching. It suggests starters that match the passage and cites it for you.</p>
+    <h3>2. Fill in the details</h3>
+    <ul>
+      <li><b>Grievant, craft, station, steward, supervisor, local grievance #</b>: the basics for the form.</li>
+      <li><b>Facts</b>: who, what, when, where. Keep them specific and provable.</li>
+      <li><b>Issue statement</b>: phrase it as a question (“Did management violate Article 8 when…”).</li>
+      <li><b>Union contentions</b> and <b>Remedy requested</b>: one per line.</li>
+      <li><b>Private notes</b>: for you only. They are never put in the write-up.</li>
+    </ul>
+    <h3>3. Watch the deadlines</h3>
+    <p>Enter the <b>date learned</b> and the box on the right counts the Article 15 time limits:</p>
+    <table class="gtab">
+      <tr><th>Informal Step A</th><td>within 14 days of when the grievant or union first learned (or should have learned) of it</td></tr>
+      <tr><th>Formal Step A</th><td>appeal within 7 days of the Informal Step A discussion</td></tr>
+      <tr><th>Step B</th><td>appeal within 7 days of the Formal Step A decision</td></tr>
+    </table>
+    <p>Days are calendar days, and day one is the day after the event. Check your LMOU and any extension you agreed in writing.</p>
+    <h3>4. Build the file</h3>
+    <ul>
+      <li><b>Documents</b>: tick each one as you get it. Add your own with <b>Add a document</b>.</li>
+      <li><b>Cited passages</b>: everything you've added with + Grievance, ready to quote.</li>
+      <li><b>Information request</b>: writes a request for the documents still on your list. Copy it, or download it as Word.</li>
+    </ul>
+    <h3>5. The write-up</h3>
+    <p>The <b>Write-up</b> puts it all together. <b>Copy write-up</b>, or download it as <b>.docx</b> (Word) or <b>.txt</b>. Keep a dated copy for your file.</p>
+    ${c.ai ? `<h3>Draft with Claude</h3><p><b>Suggest a draft</b> reads your facts and cited passages, searches the JCAM, and suggests an issue statement, contentions and remedy. It's a starting point: <b>check every line against your facts</b> before you use it.</p>` : ""}
+    <h3>6. Track it to the end</h3>
+    <p>Set the <b>status</b> as it moves: Draft, Informal A, Formal A, Step B. When it's settled, withdrawn or closed, choose that status or press <b>Mark completed</b>. It moves to <b>Completed grievances</b>, where you can search it later or <b>Reopen</b> it.</p>
+    ${tip(`Your grievances are private to you${c.server ? ", and stored encrypted on the server" : ""}. Leave out details you don't need, especially health information.`)}`);
+
+  add("lmou", "Local MOUs", `
+    <p><b>Local MOUs</b> holds your branch's Local Memorandums of Understanding. Each PDF is shown page by page, exactly as it was printed.</p>
+    <ul>
+      <li>${c.accounts ? "Use <b>Upload PDFs</b> to add your own. The ones you upload are yours alone. The others are shared by the server with everyone, and you can read them but not change them." : "Use <b>Upload PDFs</b> to add them. Each file becomes its own LMOU, named after the file."}</li>
+      <li>If a PDF has selectable text, that text also shows up in Search, so a search for “annual leave” finds your LMOU's leave provisions.</li>
+      <li><b>Rename</b> or <b>Delete</b> the ones you added.</li>
+    </ul>
+    ${tip("A scanned PDF (a picture of the pages) still displays fine, but its words can't be searched.")}`);
+
+  add("forms", "Forms", `
+    <p><b>Forms</b> keeps the paperwork you use often in one place: PS forms, information requests, steward time requests, interview sheets. PDFs open in a new tab. Word files download.</p>
+    <p>${c.accounts ? "<b>Upload forms</b> adds your own (PDF or Word). They're private to you. The forms shared by the server are the same for everyone, and you can use them but not change them." : "<b>Upload forms</b> adds PDFs or Word files. Give them a category to keep the list tidy."}</p>`);
+
+  add("manuals", "Manuals (ELM, M-39, M-41)", `
+    <p>The <b>Manuals</b> tab adds the ELM, M-39 and M-41 next to the JCAM. ${c.accounts ? "If a manual isn't there yet, it hasn't been added to the server." : "Load each one once from that tab."} Once a manual is loaded:</p>
+    <ul>
+      <li>pick it from the book menu above the article list to read it,</li>
+      <li>references such as “ELM 513.361” or “M-39 Section 242” in the JCAM open the right section,</li>
+      <li>search covers it too. Use the kind-of-text menu to search one manual only.</li>
+    </ul>`);
+
+  add("resources", "Steward resources", `
+    <p><b>Resources</b> is an index of material collected by From A to Arbitration: handbooks, file-building material, grievance starters, arbitration citations and LMOUs. Pick a collection or type to filter it. Links open the original on that website.</p>`);
+
+  add("account", "Your account and privacy", `
+    <h3>Your account</h3>
+    <p>In <b>Settings → Your account</b> you can change your name and password, or sign out. Changing your password signs you out on your other devices.</p>
+    <p>Forgot your password? On the sign-in screen choose <b>Forgot your password?</b> and you'll get an email with a link to set a new one. <b>Nothing is lost</b> when you reset it.</p>
+    <h3>Who can see what</h3>
+    <ul>
+      <li>Your grievances, saved passages, and the LMOUs and forms you upload are <b>yours alone</b>. No one else can open them, including whoever runs the server.</li>
+      <li>Everything you keep here is <b>encrypted</b> on the server with a key of your own.</li>
+      <li>The JCAM, manuals, resources, and the shared LMOUs and forms are the same for everyone.</li>
+      <li>To keep a copy of your own data, use <b>Settings → Download my data</b>.</li>
+    </ul>`, c.accounts);
+
+  add("settings", "Settings and backups", `
+    <ul>
+      <li><b>Appearance</b>: light, dark, or follow your device.</li>
+      <li><b>JCAM edition</b>: which edition you read, and newer ones when they come out.</li>
+      ${c.accounts ? `<li><b>Download my data</b>: saves your grievances and saved passages to a file. <b>Import a file</b> brings them back.</li>` : `<li><b>Backup</b>: download a full backup, restore one from a file, or take a snapshot now. Snapshots of the text are also taken automatically every day.</li>`}
+      ${c.desktop ? `<li>Everything is stored on this computer. The portable version keeps its data in a folder next to the program, so it can live on a USB stick.</li>` : ""}
+    </ul>`);
+
+  add("contact", "Getting help", `
+    <p>Questions, a problem, or an idea? Press <b>✉ Contact us</b> at the top of the page. ${c.accounts ? "Your message goes to the Steward Helper team, and we'll reply to your account's email address." : "It opens your email program with a message to the Steward Helper team."}</p>
+    <p>Please don't include grievants' personal details in messages.</p>
+    <p>You can come back to this guide any time from the <b>Help</b> tab.</p>`);
+
+  return T;
+}

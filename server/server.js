@@ -14,6 +14,9 @@ import { COLLECTIONS, SOURCE, MRS, parseCollection, parseMrsIndex, mrsDocItems }
 import zlib from "node:zlib";
 import { readDocx, pickTitle, titleKey, titleMatch } from "./docx.js";
 import { fill8190 } from "./form8190.js";
+import { openResearch } from "./research.js";
+import { Writable } from "node:stream";
+import { pipeline as pipe } from "node:stream/promises";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -62,6 +65,7 @@ export async function startServer({
   allowedHosts = (process.env.JCAM_ALLOWED_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
   updateCheck = !/^(off|false|0|no)$/i.test(process.env.JCAM_UPDATE_CHECK || ""),
   resources = !/^(off|false|0|no)$/i.test(process.env.JCAM_RESOURCES || ""),
+  meaning = !/^(off|false|0|no)$/i.test(process.env.JCAM_MEANING || ""), // meaning search for the Research box (a small model run here)
   token = "",          // desktop app: per-launch secret, required as a cookie on every request
   flavor = process.env.JCAM_FLAVOR || "docker", // docker | desktop | source: how updates are installed
   accounts = !/^(off|false|0|no)$/i.test(process.env.JCAM_ACCOUNTS || ""), // user accounts (never in the desktop app, which has one user)
@@ -335,6 +339,39 @@ export async function startServer({
   let resIndex = null, resBusy = null;
   try { resIndex = JSON.parse(await fsp.readFile(resFile, "utf8")); } catch { }
   let resGz = null; // the index, compressed once for sending
+
+  // ---- the library the Research box's meaning search reads: shared content only ----
+  const edCache = { key: "", ed: null };
+  const readBlobBuf = async id => { const meta = await blobMeta(id); if (!meta || meta.owner) return null; const { streams } = await blobReader(id, meta); const parts = []; await pipe(...streams(), new Writable({ write(c, e, cb) { parts.push(c); cb(); } })); return Buffer.concat(parts); };
+  async function currentEdition() { // the edition everyone reads: the one chosen in Settings, else the one built in
+    const cur = isObj(docs["config/main"]) ? docs["config/main"].current : "", rec = cur && docs["editions/" + cur];
+    const key = rec && rec.assetId ? "shared:" + rec.assetId : "builtin";
+    if (edCache.key === key) return edCache.ed;
+    let ed = null;
+    try {
+      if (rec && rec.assetId) { const buf = await readBlobBuf(rec.assetId); if (buf) ed = JSON.parse(buf.toString("utf8")); }
+      else { const dir = path.join(webDir, "editions"), n = (await fsp.readdir(dir)).filter(f => /^jcam-.*\.json$/.test(f)).sort().pop(); if (n) ed = JSON.parse(await fsp.readFile(path.join(dir, n), "utf8")); }
+    } catch { ed = null; }
+    edCache.key = key; edCache.ed = ed; return ed;
+  }
+  const stripH = h => h.replace(/<(?!\/?b>)/g, "&lt;").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'"); // as the page does
+  async function researchCorpus() {
+    const out = [];
+    const ed = await currentEdition();
+    if (ed && Array.isArray(ed.chapters)) ed.chapters.forEach((c, ci) => { if (c.kind === "index") return; (c.blocks || []).forEach((b, bi) => {
+      if (b.k === "pg") return; const t = b.h ? stripH(b.h) : Array.isArray(b.cells) ? b.cells.join(" · ") : ""; if (!t) return;
+      out.push({ key: `j|${ci}|${bi}`, text: (c.title ? c.title + ": " : "") + t, ref: { k: "j", ci, bi, p: t.slice(0, 40) } });
+    }); });
+    if (resIndex) for (const c of resIndex.collections || []) for (const x of c.items || []) {
+      const text = [x.t, x.s, x.ss, x.g, x.d].filter(v => typeof v === "string" && v).join(". ");
+      out.push({ key: `r|${c.id}|${x.u}|${(x.d || x.s || "").slice(0, 30)}`, text, ref: { k: "r", c: c.id, u: x.u, p: (x.d || "").slice(0, 40) } });
+    }
+    for (const [k, v] of Object.entries(docs)) if (/^starters\/[^/]+$/.test(k) && isObj(v) && !locked(v) && typeof v.text === "string")
+      out.push({ key: k, text: (v.title || "") + ". " + v.text.slice(0, 1500), ref: { k: "s", id: k.slice(9) } });
+    return out;
+  }
+  let researchUsed = false; // the model is fetched only once someone uses the Research box
+  const research = meaning ? openResearch({ dataDir, log, getCorpus: researchCorpus }) : null;
   const RES_HOST = /(^|\.)(fromatoarbitration\.com|nalc\.org)$/i;
   const fetchPage = async (url, json = false, timeout = 30000) => {
     const r = await fetch(url, { headers: { "user-agent": "steward-helper", ...(json ? { accept: "application/json" } : {}) }, redirect: "follow", signal: AbortSignal.timeout(timeout) });
@@ -387,7 +424,7 @@ export async function startServer({
     for (const c of COLLECTIONS) await one(c, async () => ({ items: parseCollection(await fetchPage(c.url), c.url, c.title) }));
     await one(MRS.docs, fetchMrsDocs);
     await one(MRS.index, async () => { const items = parseMrsIndex(await fetchPage(MRS.page)); if (!items.length) throw new Error("no index entries found"); return { items }; });
-    if (out.collections.some(c => c.items.length)) { resIndex = out; resGz = null; await writeAtomic(resFile, JSON.stringify(out)); }
+    if (out.collections.some(c => c.items.length)) { resIndex = out; resGz = null; await writeAtomic(resFile, JSON.stringify(out)); if (research && researchUsed) research.refresh(true); }
     return resIndex;
   })().finally(() => { resBusy = null; }));
   // Live search inside the text of every M-document, through NALC's own search (results kept 10 minutes).
@@ -437,6 +474,7 @@ export async function startServer({
   const statsRate = limiter(60, 10 * 60 * 1000);  // usage reports per account
   const contactRate = limiter(5, 60 * 60 * 1000); // Contact us messages per account
   const mrsRate = limiter(120, 10 * 60 * 1000);    // MRS text searches per account or address
+  const meaningRate = limiter(120, 10 * 60 * 1000); // Research box meaning searches per account or address
 
   const cookies = req => Object.fromEntries(String(req.headers.cookie || "").split(";").map(s => s.trim()).filter(Boolean).map(s => { const i = s.indexOf("="); return [s.slice(0, i), s.slice(i + 1)]; }));
   const checkAuth = req => {
@@ -756,6 +794,14 @@ export async function startServer({
         if (!resGz) resGz = zlib.gzipSync(JSON.stringify(resIndex));
         res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip", "Cache-Control": "no-store", Vary: "Accept-Encoding" });
         return res.end(resGz);
+      }
+      if (p === "/api/research/similar" && req.method === "POST") {
+        if (!research) return send(res, 200, { state: "off", hits: [] }); researchUsed = true;
+        const b = await readJson(req, 65536); const q = isObj(b) && typeof b.q === "string" ? b.q.replace(/\s+/g, " ").trim().slice(0, 4000) : "";
+        if (q.length < 3) return send(res, 400, { code: "invalid_argument" });
+        if (!meaningRate(me ? "u:" + me.id : "ip:" + ipOf(req))) return send(res, 429, { code: "rate_limited" });
+        try { return send(res, 200, await research.search(q)); }
+        catch (e) { log("meaning search:", e.message); return send(res, 200, { state: "error", hits: [] }); }
       }
       if (p === "/api/mrs/search" && req.method === "GET") {
         if (!resources) return send(res, 200, { disabled: true });

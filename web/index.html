@@ -39,6 +39,7 @@ a{color:var(--blue)}
 /* tabs | search | empty: the search bar sits at the page centre, and moves right only when the tabs need the room */
 .navrow{display:grid;grid-template-columns:minmax(max-content,1fr) minmax(200px,480px) minmax(0,1fr);align-items:center;gap:8px 16px;min-width:0}
 .sbox{display:flex;gap:8px;margin-bottom:5px}
+.sbox .enh{flex:none;border:1px solid rgba(255,255,255,.45);border-radius:8px;padding:0 12px;min-height:40px;background:transparent;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}.sbox .enh:hover{background:rgba(255,255,255,.12)}.sbox .enh[hidden]{display:none}
 .sbox input{flex:1;min-width:0;border:0;border-radius:8px;padding:7px 12px;font-size:16px;background:#fff;color:#1a1f26;min-height:40px}
 .menu{display:none;background:rgba(255,255,255,.14);border:0;border-radius:8px;color:#fff;min-width:44px;min-height:44px}
 .tabs{min-width:0;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;align-self:end}
@@ -147,6 +148,8 @@ textarea{width:100%;min-height:110px;resize:vertical;line-height:1.5}
 .gnext{grid-column:1/-1;color:var(--mute)}.gnext.late{color:var(--red);font-weight:600}
 .gstep{border:1px solid var(--line);border-radius:8px;padding:6px 10px 10px;margin:10px 0 0;display:grid;gap:6px}
 .later{margin-top:10px}.later summary{cursor:pointer;color:var(--mute)}
+.rsrow{display:flex;gap:8px;align-items:flex-start}.rsrow>.res{flex:1;min-width:0}.rspick{padding-top:14px}.rspick input{width:18px;height:18px}
+.rstopic{padding:6px 0;border-bottom:1px solid var(--line)}.rstopic:last-child{border:0}.rspoint{padding:8px 0;border-bottom:1px solid var(--line)}
 .gstep legend{font-weight:600;font-size:13px;padding:0 4px}.gstep label{display:grid;gap:2px;font-size:12px;color:var(--mute)}
 .logi{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .logi>span,.logi>a{flex:1;min-width:0;overflow-wrap:anywhere}.logi .btn{flex:none}
@@ -227,9 +230,9 @@ dialog.contact .cform{display:grid;gap:12px}dialog.contact label{display:grid;ga
   <div class="brand"><button class="menu" id="menuBtn" aria-label="Articles">☰</button><b>Steward Helper</b><button class="edbtn" id="edBadge" title="Edition">Loading…</button><a class="edbtn" id="helpBtn" href="#help" aria-label="Help" title="Help">?</a><button class="edbtn" id="contactBtn" aria-label="Contact us"><span aria-hidden="true">✉</span><span class="cfull"> Contact us</span></button></div>
   <div class="navrow">
   <nav class="tabs" id="tabs">
-    <a href="#read" data-v="read">Read</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#forms" data-v="forms">Forms</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a><a href="#help" data-v="help">Help</a>
+    <a href="#read" data-v="read">Read</a><a href="#research" data-v="research">Research</a><a href="#saved" data-v="saved">Saved</a><a href="#grievances" data-v="griev">Grievances</a><a href="#lmou" data-v="lmou">Local MOUs</a><a href="#forms" data-v="forms">Forms</a><a href="#manuals" data-v="man">Manuals</a><a href="#resources" data-v="res">Resources</a><a href="#settings" data-v="ed">Settings</a><a href="#help" data-v="help">Help</a>
   </nav>
-  <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"></form>
+  <form class="sbox" id="sform" role="search"><input id="q" type="search" placeholder="Search the JCAM — words, “exact phrase”, 8.5.G, p 15-3" aria-label="Search"><button class="enh" id="enh" type="button" hidden title="Research this with Claude's analysis">Enhanced Search</button></form>
   </div>
 </header>
 <div class="shell">
@@ -247,6 +250,7 @@ dialog.contact .cform{display:grid;gap:12px}dialog.contact label{display:grid;ga
       </div>
       <div id="sres"></div></div></section>
     <section class="view" id="v-saved"><div class="wrap" style="max-width:860px"><h2>Saved passages</h2><p class="mute">Tap any paragraph while reading and choose Save. Notes stay with each passage.</p><div id="savedList" class="list"></div></div></section>
+    <section class="view" id="v-research"><div class="wrap" style="max-width:900px" id="rswrap"></div></section>
     <section class="view" id="v-griev"><div class="wrap" id="gwrap"></div></section>
     <section class="view" id="v-lmou"><div class="wrap" id="lwrap"></div></section>
     <section class="view" id="v-forms"><div class="wrap" style="max-width:860px" id="fwrap"></div></section>

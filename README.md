@@ -52,6 +52,7 @@ The app shows a notice when a new version is out.
 
 - **Read**: every article, with contract language set apart from the explanation. References like "Article 15.2" are links.
 - **Search**: search for words or "exact phrases", or jump straight to `8.5.G` or `p. 8-4`.
+- **Research**: describe what happened in plain words ("made me stay late on my route and I'm not on the ODL") and see what applies: the situations it recognises (a phrasebook of about 50 everyday ones), the Articles, the best JCAM, manual, LMOU and MRS passages, and matching grievance starters. Tick passages and start a grievance with them cited. On a server or the desktop app it also finds passages that say the same thing in other words, using a small meaning model that runs on the server itself (no API key, nothing sent anywhere). With an API key, an **Enhanced Search** button appears next to the search box: it researches what you typed and adds Claude's written analysis, and every citation Claude gives is checked against the library.
 - **Grievances**:
   - 88 NALC grievance starters are included (Word files in [starters/](starters)). Open one to read it, or start a grievance with its issue, facts, contentions and remedy filled in. You can download or delete them, and upload your own.
   - 14 basic templates, each with a facts checklist and an information-request letter.
@@ -73,7 +74,9 @@ The app shows a notice when a new version is out.
 
 ## AI drafting (optional)
 
-Everything above works without AI. With an Anthropic API key, Claude can draft a grievance's issue, contentions and remedy from your notes, and read LMOU photos so they show up in Search. To turn it on, paste a key in **Settings → Drafting with Claude**. On Docker, you can set `ANTHROPIC_API_KEY` instead. Your grievance notes are sent to the Anthropic API only when you press a Claude button.
+Everything above works without AI. With an Anthropic API key, Claude can draft a grievance's issue, contentions and remedy from your notes, write a Research analysis, and read LMOU photos so they show up in Search. To turn it on, paste a key in **Settings → Drafting with Claude**. On Docker, you can set `ANTHROPIC_API_KEY` instead. Your grievance notes and searches are sent to the Anthropic API only when you press a Claude button or use Enhanced Search.
+
+Research's meaning search is not Claude and needs no key: it uses [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (Apache-2.0), a 23 MB model that the server downloads once from Hugging Face the first time someone uses Research, checks against a fixed SHA-256, and runs locally. It then indexes the shared library (a few minutes) and keeps the index in the data folder.
 
 ## More details
 
@@ -119,6 +122,7 @@ If the key is missing or wrong, the server won't start rather than risk damaging
 | `ANTHROPIC_API_KEY` | – | Turns on AI features. You can also paste a key in Settings, or sign in with `ant auth login` on the host. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
 | `JCAM_RESOURCES` | on | `off` hides the resources index, stops its daily fetch and turns off the MRS text search |
+| `JCAM_MEANING` | on | `off` turns off Research's meaning search (and its one-time model download). Keyword research still works. |
 | `JCAM_UPDATE_CHECK` | on | `off` stops the checks for new app versions and JCAM editions |
 
 Without Compose:

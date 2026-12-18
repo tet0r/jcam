@@ -14,6 +14,7 @@ export function guideTopics(c) {
     <p>Here is what each tab along the top is for:</p>
     <table class="gtab">
       <tr><th>Read</th><td>The JCAM, article by article, with the contract language in shaded boxes.</td></tr>
+      <tr><th>Research</th><td>Describe what happened in your own words and see which Articles, JCAM passages, manuals and MRS documents apply.</td></tr>
       <tr><th>Saved</th><td>Passages you've saved, with your notes.</td></tr>
       <tr><th>Grievances</th><td>Your grievance workbench: facts, deadlines, citations, documents and the write-up.</td></tr>
       <tr><th>Local MOUs</th><td>Your branch's LMOUs, shown just as they were printed.</td></tr>
@@ -53,6 +54,17 @@ export function guideTopics(c) {
     </table>
     <p>Results are sorted into tabs by where they come from: <b>All</b>, <b>JCAM &amp; Contract</b>, <b>Manuals</b>, <b>Local MOUs</b>, <b>Grievance starters</b>, <b>NALC MRS</b> and <b>Resources</b>. Each tab shows how many it found. In <b>JCAM &amp; Contract</b> you can narrow them to contract language or the JCAM explanation, and to one article. In <b>Manuals</b>, to one manual.</p>
     ${tip("Search finds words, not meanings. If nothing comes up, try a shorter or different word: “bypass” instead of “bypassed”, or “ODL” and “overtime desired list”.")}`);
+
+  add("research", "Research: what applies?", `
+    <p>Not sure which Article covers it? Open <b>Research</b> and describe what happened the way the carrier told you: <i>“My supervisor made me stay 2 hours on my own route, and I'm not on the ODL.”</i> Then press <b>Find what applies</b>.</p>
+    <ul>
+      <li><b>This sounds like</b>: the situations it recognises from your words (overtime, discipline, leave, safety and about 50 more), with the Articles that usually apply.</li>
+      <li><b>Start a grievance</b>: grievance starters and templates that match. Tick the passages you want to cite, then start one: your description goes in as the facts and the ticked passages as citations.</li>
+      <li>Below that, the passages that fit best from the JCAM and contract, the manuals, your local MOUs, the NALC Materials Reference System and other steward resources.</li>
+    </ul>
+    ${c.desktop || c.server ? `<p>Research also finds passages that say the same thing <b>in other words</b>, even when they share no words with your description. The first time anyone uses it, this takes a few minutes to set up, and you'll see keyword matches until it's ready.</p>` : ""}
+    ${c.ai ? `<p>Use <b>Enhanced Search</b> (next to the search box at the top, or next to Find what applies) to get <b>Claude's analysis</b> as well: which provisions apply, what the union would argue, and what facts to pin down. Every Article, passage and M-document Claude cites is checked against the library first, and any it can't find is removed. Your description is sent to Anthropic only when you use Enhanced Search.</p>` : ""}
+    ${tip("Leave out names: describe the situation, not the people. Research is a starting point; check every citation against the contract and your facts.")}`);
 
   add("saved", "Saved passages", `
     <p>Everything you save with <b>☆ Save</b> is listed in <b>Saved</b>. For each one you can:</p>

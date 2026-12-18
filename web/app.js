@@ -1,4 +1,5 @@
 import { TEMPLATES } from "./templates.js";
+import { matchTopics } from "./phrasebook.js";
 import { deadlines as dlCalc, nextDeadline, statusFor, STEPS, OUTCOMES, STATUSES, DONE_STATUSES, dayKey, startsAtFormalA } from "./deadlines.js";
 import { parseJcam, editionTitleFromDoc } from "./parser.js";
 import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
@@ -480,6 +481,11 @@ async function mrsTextSearch(q, skip, quiet) {
     (j.total > 20 ? `<p><a href="${esc("https://nalc.org/workplace-issues/resources/materials-reference-system?tab=documents&q=" + encodeURIComponent(q))}" target="_blank" rel="noopener noreferrer">See all ${j.total} on nalc.org</a></p>` : "");
 }
 const fmtDay = d => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
+$("#enh").addEventListener("click", () => { // Enhanced Search: the search box's words, researched with Claude's analysis
+  RS.enh = $("#q").value.trim(); $("#q").blur();
+  if (location.hash !== "#research") location.hash = "research"; else route();
+});
+const syncEnh = () => { $("#enh").hidden = !S.sample; };
 $("#sform").addEventListener("submit", e => { e.preventDefault(); track("search"); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
 $("#fKind").addEventListener("change", runSearch); $("#fMan").addEventListener("change", runSearch);
 $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-sid]"); if (a) { e.preventDefault(); openStarter(a.dataset.sid); } }); $("#fArt").addEventListener("change", runSearch);
@@ -1171,6 +1177,227 @@ ${JSON.stringify(pass, null, 1)}`;
   });
 }
 
+// ---------- Research: describe what happened, find what applies ----------
+// Works with no API key: the phrasebook turns everyday wording into contract topics, keyword ranking
+// scores every passage, and (on a server) the meaning search adds passages that say the same thing in
+// other words. With Claude available, Enhanced Search also gets a written analysis whose citations are all checked
+// against the library before they're shown.
+const RS = { text: "", out: null, picked: new Map(), ai: null, seq: 0, busy: false };
+const RS_EX = ["My supervisor made me work 2 hours of overtime on my own route, and I'm not on the ODL. Two carriers on the list were sent home on time.",
+  "I was called into the office and asked about a missed scan. When I asked for a steward the supervisor said I didn't need one.",
+  "A dog bit me on the route. I filled out a CA-1, and now they say there's no light duty and sent me home."];
+function renderResearch() {
+  const w = $("#rswrap");
+  w.innerHTML = `<h2>Research</h2>
+    <p class="mute">Describe what happened in your own words: who, what, when. Steward Helper finds the Articles, JCAM passages, manuals, MRS documents and grievance starters that apply.${S.sample ? " Enhanced Search adds a written analysis by Claude." : ""}</p>
+    <form id="rsform"><textarea id="rstext" rows="5" maxlength="4000" placeholder="e.g. My supervisor made me stay 2 hours on my own route though I'm not on the ODL…" style="width:100%">${esc(RS.text)}</textarea>
+    <div class="row" style="margin-top:8px"><button class="btn pri" type="submit">Find what applies</button>${S.sample ? `<button class="btn" type="button" data-a="rsenh">Enhanced Search</button>` : ""}<span class="mute small">Try:</span>${RS_EX.map((x, i) => `<button class="btn sm" type="button" data-rsex="${i}">${esc(x.split(/[.,]/)[0].slice(0, 42))}…</button>`).join("")}</div></form>
+    <p class="mute small">Leave out names and anything private: the description stays in this window${S.sample ? ", unless you use Enhanced Search, which sends it to Anthropic for Claude's analysis" : ""}.</p>
+    <div id="rsout"></div>`;
+  if (RS.out) drawResearch();
+}
+$("#rswrap").addEventListener("submit", e => { if (e.target.id !== "rsform") return; e.preventDefault(); runResearch($("#rstext").value); });
+$("#rswrap").addEventListener("click", e => {
+  const ex = e.target.closest("[data-rsex]"); if (ex) { $("#rstext").value = RS_EX[+ex.dataset.rsex]; runResearch(RS_EX[+ex.dataset.rsex]); return; }
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.rsst) { e.preventDefault(); openStarter(b.dataset.rsst); return; }
+  if (b.dataset.rsnew != null) { startFromResearch(b.dataset.rsnew); return; }
+  if (b.dataset.a === "rsai") aiResearch();
+  if (b.dataset.a === "rsenh") runResearch($("#rstext").value, { ai: true });
+});
+$("#rswrap").addEventListener("change", e => {
+  const k = e.target.dataset.pick; if (k == null) return;
+  if (e.target.checked) RS.picked.set(k, RS.out.pass.get(k)); else RS.picked.delete(k);
+  const n = $("#rspicked"); if (n) n.textContent = RS.picked.size ? `${RS.picked.size} passage${RS.picked.size === 1 ? "" : "s"} ticked will be cited` : "Tick passages to cite them";
+});
+
+const rsPassage = d => { // a search doc as a citable passage
+  if (d.src === "l") { const L = lmous.find(v => v.id === d.lid); return { src: "l", lid: d.lid, para: d.qi, edition: L ? L.title : "Local MOU", ch: L ? L.title : "", pg: "page " + (d.pi + 1), ref: d.item || "", text: d.t, key: `${d.lid}:${d.qi}:${d.qi}` }; }
+  if (d.src === "m") { const B = MAN[d.mk], c = B.ed.chapters[d.ci], b = c.blocks[d.bi]; return { src: "m", mk: B.key, short: B.info.short, edDate: B.ed.edition || "", edition: manEdLabel(B.key), chId: c.id, ch: `${B.info.short} ${manChLabel(c)}`, bi: d.bi, pg: b.pg, ref: b.r || "", kind: b.k, text: d.t, key: savedKey(B.key, d.ci, d.bi) }; }
+  const c = ED.chapters[d.ci], b = c.blocks[d.bi];
+  return { src: "j", edition: ED.title, chId: c.id, ch: chLabel(c), bi: d.bi, pg: b.pg, ref: b.r || c.num || "", kind: b.k, text: d.t, key: `${d.ci}:${d.bi}` };
+};
+const rsKey = d => d.src === "l" ? `l:${d.lid}:${d.qi}` : d.src === "m" ? `m:${d.mk}:${d.ci}:${d.bi}` : `j:${d.ci}:${d.bi}`;
+const MRS_COLLS = new Set(["mrs", "mrsindex"]);
+
+function rankResearch(text) {
+  const topics = matchTopics(text, 4);
+  const words = stWords(text).filter(w => !/^\d+$/.test(w) || w.length === 4).slice(0, 40);
+  const phrases = [...new Set(topics.flatMap(t => t.topic.q.map(q => q.toLowerCase())))];
+  const refs = [...new Set(topics.flatMap(t => t.topic.refs))];
+  const docs = IX.docs.filter(d => ED.chapters[d.ci].kind !== "index").concat(lmouDocs, ...Object.values(MAN).map(M => M.ix.docs));
+  const N = docs.length || 1, df = new Map();
+  for (const t of [...words, ...phrases]) { let n = 0; for (const d of docs) if (d.lt.includes(t)) n++; df.set(t, n); }
+  const idf = t => Math.log((N + 1) / ((df.get(t) || 0) + 0.5));
+  const kw = new Map();
+  for (const d of docs) {
+    let s = 0, nw = 0, np = 0;
+    for (const w of words) if (df.get(w) && d.lt.includes(w)) { s += Math.min(idf(w), 6); nw++; }
+    for (const p of phrases) if (df.get(p) && d.lt.includes(p)) { s += 2 + idf(p); np++; }
+    if (!s || !np && nw < 2) continue; // one stray word is not a match
+    s *= Math.min(1, 0.4 + nw / Math.max(3, words.length) + np * 0.3);
+    if (d.src === "j") { const r = ED.chapters[d.ci].blocks[d.bi].r || ""; if (refs.some(x => r === x || r.startsWith(x + "."))) s *= 1.6; if (d.k === "c") s *= 1.1; }
+    if (d.t.length < 60) s *= 0.6; // headings and fragments say less
+    kw.set(rsKey(d), { d, kw: s, sem: 0 });
+  }
+  // the MRS and the other steward resources
+  const res = new Map();
+  if (RES.all.length) {
+    const rdf = new Map(), items = RES.all.filter(x => x.u), lt = x => (x._lt ||= [x.t, x.s, x.ss, x.g, x.d].filter(Boolean).join(" ").toLowerCase());
+    for (const t of [...words, ...phrases]) { let n = 0; for (const x of items) if (lt(x).includes(t)) n++; rdf.set(t, n); }
+    const ridf = t => Math.log((items.length + 1) / ((rdf.get(t) || 0) + 0.5));
+    for (const x of items) {
+      let s = 0, nw = 0, np = 0; const l = lt(x);
+      for (const w of words) if (rdf.get(w) && l.includes(w)) { s += Math.min(ridf(w), 6); nw++; }
+      for (const p of phrases) if (rdf.get(p) && l.includes(p)) { s += 2 + ridf(p); np++; }
+      if (s && (np || nw >= 2)) res.set(x, { x, kw: s, sem: 0 });
+    }
+  }
+  const ctx = { head: "", headW: [...new Set(phrases.flatMap(stWords))], textW: stWords(text), refs: refs.map(r => ({ r, w: r.includes(".") ? 6 : 1.5, label: "Article " + r })) };
+  const sts = starterMatches(ctx, 8).map(r => ({ s: r.x, kw: r.score, sem: 0, why: r.why }));
+  return { text, topics, words, phrases, kw, res, sts, meaning: null };
+}
+async function runResearch(text, { ai = false } = {}) {
+  text = String(text || "").trim(); RS.text = text;
+  if (text.length < 8) { $("#rsout").innerHTML = `<div class="empty">Describe what happened in a sentence or two.</div>`; return; }
+  track("research");
+  const seq = ++RS.seq; RS.picked.clear(); ai = ai && !!S.sample; RS.ai = ai ? { busy: true, status: "Finding passages…" } : null;
+  RS.out = rankResearch(text); drawResearch();
+  if (!SH) { if (ai) aiResearch(); return; }
+  RS.out.meaning = { state: "loading" }; drawResearch();
+  let j; try { const r = await shFetch("api/research/similar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q: text }) }); j = await r.json(); if (!r.ok) throw 0; } catch { j = { state: "error", hits: [] }; }
+  if (seq !== RS.seq) return;
+  const o = RS.out; o.meaning = j;
+  for (const h of j.hits || []) {
+    const sem = h.s;
+    if (h.k === "j") { const d = IX.docs.find(x => x.ci === h.ci && x.bi === h.bi); if (!d || !d.t.startsWith(h.p) || ED.chapters[d.ci].kind === "index") continue; const k = rsKey(d); const e = o.kw.get(k) || { d, kw: 0, sem: 0 }; e.sem = Math.max(e.sem, sem); o.kw.set(k, e); }
+    if (h.k === "r") { const x = RES.all.find(y => y.c === h.c && y.u === h.u && (y.d || "").startsWith(h.p)); if (!x) continue; const e = o.res.get(x) || { x, kw: 0, sem: 0 }; e.sem = Math.max(e.sem, sem); o.res.set(x, e); }
+    if (h.k === "s") { const s = starters.find(y => y.id === h.id); if (!s) continue; const e = o.sts.find(y => y.s === s); if (e) e.sem = Math.max(e.sem, sem); else o.sts.push({ s, kw: 0, sem, why: [] }); }
+  }
+  drawResearch();
+  if (ai) aiResearch(); // Enhanced Search: Claude's analysis as well
+}
+function rsRank(list) { // keywords and meaning on one scale: the best of each counts 1
+  const max = Math.max(1, ...list.map(e => e.kw)), top = Math.max(0, ...list.map(e => e.sem)), floor = Math.max(0.18, top - 0.16);
+  const sem = e => top > floor && e.sem > floor ? (e.sem - floor) / (top - floor) : 0;
+  return list.map(e => ({ ...e, score: e.kw / max + sem(e) })).filter(e => e.score > 0.08).sort((a, b) => b.score - a.score);
+}
+function drawResearch() {
+  const o = RS.out, box = $("#rsout"); if (!o || !box) return;
+  const terms = [...o.phrases, ...o.words.filter(w => w.length > 3)];
+  const ranked = rsRank([...o.kw.values()]), pass = new Map();
+  const pick = (list, n) => list.slice(0, n).map(({ d }) => { const k = rsKey(d); pass.set(k, rsPassage(d)); return `<div class="rsrow"><label class="rspick" title="Cite this in the grievance"><input type="checkbox" data-pick="${esc(k)}"${RS.picked.has(k) ? " checked" : ""}></label>${passageHtml(d, terms)}</div>`; }).join("");
+  o.pass = pass;
+  const jc = ranked.filter(e => e.d.src === "j"), mn = ranked.filter(e => e.d.src === "m"), lm = ranked.filter(e => e.d.src === "l");
+  const res = rsRank([...o.res.values()]), mrs = res.filter(e => MRS_COLLS.has(e.x.c)), other = res.filter(e => !MRS_COLLS.has(e.x.c));
+  const sts = rsRank(o.sts.filter(e => e.sem >= 0.33 || e.kw >= 6 && e.why.some(w => !/^cites Article \d+$/.test(w)))).slice(0, 5); // only starters that really fit: citing a whole Article isn't enough
+  const tpls = [...new Set(o.topics.map(t => t.topic.tpl).filter(Boolean))].map(id => TEMPLATES.find(t => t.id === id)).filter(Boolean);
+  const refLink = r => { const [a, ...s] = r.split("."); const id = s.length ? resolveRef(a, s[0], s.slice(1).map(x => "." + x).join("").toUpperCase()) : "a" + a; return id ? `<a href="#${esc(id)}">Article ${esc(r)}</a>` : `Article ${esc(r)}`; };
+  const m = o.meaning, mNote = !SH ? "" : !m ? "" : m.state === "loading" ? "Adding meaning matches…" : m.state === "off" ? "" : m.state === "error" ? "Meaning search isn't available right now; these are keyword matches." :
+    m.ready ? (m.state === "updating" ? "Includes meaning matches (the library is being updated)." : "Includes meaning matches: passages that say the same thing in other words.") :
+    m.state === "downloading" ? "Meaning search is being set up (downloading its model, about 23 MB). These are keyword matches for now; try again in a few minutes." :
+    `Meaning search is preparing the library (${m.done || 0} of ${m.total || "…"} passages). These are keyword matches for now.`;
+  box.innerHTML = `
+    ${o.topics.length ? `<div class="card" style="margin:14px 0"><h3 style="margin-top:0">This sounds like</h3>${o.topics.map(({ topic: t, hits }) => `<div class="rstopic"><b>${esc(t.name)}</b> <span class="mute small">(“${esc(hits.slice(0, 2).join("”, “"))}”)</span><div class="small">${t.refs.map(refLink).join(" · ")}${t.man ? ` · ${t.man.map(esc).join(" · ")}` : ""}</div></div>`).join("")}</div>`
+      : `<p class="mute small" style="margin-top:14px">No common situation recognised from the wording; showing the closest matches.</p>`}
+    ${mNote ? `<p class="mute small">${esc(mNote)}</p>` : ""}
+    ${RS.ai ? `<div class="card" id="rsai" style="margin:14px 0">${aiResearchHtml()}</div>` : S.sample ? "" : SH ? `<p class="mute small">Add an Anthropic API key in <a href="#settings">Settings</a> to get a written analysis from Claude as well.</p>` : ""}
+    <div class="card" style="margin:14px 0"><h3 style="margin-top:0">Start a grievance</h3>
+      <p class="small mute" style="margin-top:0">Your description goes in as the facts, with the passages you tick below cited. <span id="rspicked">${RS.picked.size ? `${RS.picked.size} passage${RS.picked.size === 1 ? "" : "s"} ticked will be cited` : "Tick passages to cite them"}</span>.</p>
+      ${sts.length ? `<b class="small">Grievance starters</b><div class="list" style="margin:6px 0 10px">${sts.map(e => `<div class="grow"><button class="gitem" data-rsst="${esc(e.s.id)}"><b>${esc(e.s.title)}</b>${e.why && e.why.length ? `<span class="mute small">${esc(e.why.slice(0, 2).join(" · "))}</span>` : ""}</button><button class="btn sm" data-rsnew="s:${esc(e.s.id)}">Start from this</button></div>`).join("")}</div>` : ""}
+      <div class="row">${tpls.map(t => `<button class="btn sm" data-rsnew="t:${t.id}">${esc(t.name)}</button>`).join("")}<button class="btn sm" data-rsnew="t:blank">Blank grievance</button></div></div>
+    <h3>JCAM and contract</h3>${jc.length ? pick(jc, 12) : `<div class="empty">No passages matched.</div>`}
+    ${mn.length ? `<h3>Manuals</h3>${pick(mn, 6)}` : ""}
+    ${lm.length ? `<h3>Local MOUs</h3>${pick(lm, 6)}` : ""}
+    ${mrs.length ? `<h3>NALC Materials Reference System <span class="mute small" style="font-weight:400">opens on nalc.org</span></h3>${mrs.slice(0, 8).map(e => resItemHtml(e.x, terms)).join("")}` : ""}
+    ${other.length ? `<h3>Steward resources <span class="mute small" style="font-weight:400">links to other sites</span></h3>${other.slice(0, 5).map(e => resItemHtml(e.x, terms)).join("")}` : ""}`;
+}
+function startFromResearch(what) {
+  const [kind, id] = [what.slice(0, 1), what.slice(2)];
+  let g;
+  if (kind === "s") { const s = starters.find(x => x.id === id); if (!s) { toast("That starter is gone"); return; } g = grievanceFromStarter(s); }
+  else g = newGrievance(id || "blank");
+  g.facts = g.facts && kind === "s" ? RS.text + "\n\n" + g.facts : RS.text;
+  for (const p of RS.picked.values()) addCite(g, p);
+  if (RS.ai && RS.ai.out) g.log.push({ d: dayKey(new Date()), t: "Started from Research" + (RS.ai.out.summary ? ": " + RS.ai.out.summary.slice(0, 300) : "") });
+  GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); location.hash = "grievances"; toast(RS.picked.size ? `Grievance started with ${RS.picked.size} citation${RS.picked.size === 1 ? "" : "s"}` : "Grievance started");
+}
+
+// ---- Claude's analysis, with every citation checked against the library ----
+function aiResearchHtml() {
+  const a = RS.ai;
+  if (!a) return "";
+  if (a.busy) return `<h3 style="margin-top:0">Claude's analysis</h3><div class="prog"><i style="width:40%"></i></div><p class="mute small" id="rsaist">${esc(a.status || "Reading your description and the passages…")}</p>`;
+  if (a.err) return `<h3 style="margin-top:0">Claude's analysis</h3><p>${esc(a.err)}</p><button class="btn sm" data-a="rsai">Try again</button>`;
+  const o = a.out, cite = c => `<a href="${esc(c.href)}"${c.p ? ` title="${esc(c.p.text.slice(0, 200))}"` : ""}${/^https:/.test(c.href) ? ` target="_blank" rel="noopener noreferrer"` : ""}>${esc(c.label)}</a>`;
+  return `<h3 style="margin-top:0">Claude's analysis</h3>
+    ${o.summary ? `<p>${esc(o.summary)}</p>` : ""}
+    ${(o.points || []).map(p => `<div class="rspoint"><b>${esc(p.title)}</b><p style="margin:4px 0">${esc(p.text)}</p>${p.cites.length ? `<div class="small">${p.cites.map(cite).join(" · ")}</div>` : ""}</div>`).join("")}
+    ${o.questions && o.questions.length ? `<b class="small">Facts to pin down</b><ul class="small" style="margin:4px 0 8px">${o.questions.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : ""}
+    ${o.removed ? `<p class="mute small">${o.removed} citation${o.removed === 1 ? "" : "s"} Claude gave couldn't be found in the library and ${o.removed === 1 ? "was" : "were"} removed.</p>` : ""}
+    <p class="mute small">A starting point: check every point against the contract and your facts.</p>`;
+}
+async function aiResearch() {
+  if (!S.sample || !RS.out) return;
+  const o = RS.out, seq = RS.seq, ranked = rsRank([...o.kw.values()]).slice(0, 14);
+  const lib = new Map(); // id the model may cite -> what it points to
+  const addP = d => { const id = "P" + (lib.size + 1); const p = rsPassage(d); lib.set(id, { kind: "p", p, d, href: d.src === "l" ? `#lmou-${d.lid}/p${d.qi}` : d.src === "m" ? `#m/${d.mk}/b${d.ci}-${d.bi}` : `#b${d.ci}-${d.bi}`, label: citeOf(p) }); return id; };
+  const pass = ranked.map(({ d }) => ({ id: addP(d), source: d.src === "j" ? (d.k === "c" ? "National Agreement" : "JCAM") : d.src === "m" ? MAN[d.mk].info.short : "Local MOU", cite: lib.get("P" + lib.size).label, text: d.t.slice(0, 900) }));
+  const mrs = rsRank([...o.res.values()]).filter(e => MRS_COLLS.has(e.x.c)).slice(0, 8).map(e => { const id = "R" + (lib.size + 1); lib.set(id, { kind: "r", href: e.x.u, label: e.x.t }); return { id, document: e.x.t, summary: (e.x.d || e.x.s || "").slice(0, 500) }; });
+  RS.ai = { busy: true }; const box = () => $("#rsai"); if (box()) box().innerHTML = aiResearchHtml();
+  const tools = [{ name: "search_library", description: "Search the JCAM, the National Agreement, any USPS manuals loaded (ELM, M-39, M-41) and the branch's Local MOUs. Use specific words or a quoted phrase. Returns passages, each with an id you can cite.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    execute: ({ query }) => { const st = $("#rsaist"); if (st) st.textContent = "Searching: " + query; return searchAll(String(query || ""), {}, 12).filter(({ d }) => d.src !== "s" && (d.src !== "j" || ED.chapters[d.ci].kind !== "index")).slice(0, 8).map(({ d }) => ({ id: addP(d), cite: lib.get("P" + lib.size).label, text: d.t.slice(0, 900) })); } }];
+  const input = `You are helping a union steward (NALC, city letter carriers) understand which contract provisions apply to a situation a carrier described.
+Rules:
+- Use ONLY the passages below or returned by the search_library tool as authority. Cite them by their id (P1, P7, R2) in each point's "cites" list. Never cite anything else, and never invent article numbers, case numbers, M-numbers or arbitration awards.
+- Be plain and practical. Say what the union would argue, and where the answer depends on facts not given, say which.
+- Return JSON only: {"summary": string (2-3 sentences), "points": [{"title": string, "text": string, "cites": [ids]}] (2-6 points), "questions": [facts the steward should pin down], "template": one of ${JSON.stringify(TEMPLATES.map(t => t.id))} or null}.
+
+What happened (the carrier's words):
+${o.text}
+
+Contract topics the wording suggests: ${o.topics.map(t => t.topic.name).join("; ") || "none recognised"}
+
+Passages found:
+${JSON.stringify(pass, null, 1)}
+
+NALC Materials Reference System documents found:
+${JSON.stringify(mrs, null, 1)}`;
+  let out;
+  try {
+    if (typeof S.sample.json === "function") out = await S.sample.json(input, { tools });
+    else { const r = await S.sample(input, { tools }); out = JSON.parse((r.text.match(/\{[\s\S]*\}/) || ["{}"])[0]); }
+  } catch (err) {
+    if (seq !== RS.seq) return;
+    RS.ai = { err: err && err.code === "rate_limited" ? "Too many requests: wait a minute and try again." : "Claude couldn't answer right now. Try again." }; if (box()) box().innerHTML = aiResearchHtml(); return;
+  }
+  if (seq !== RS.seq) return;
+  track("research_ai");
+  RS.ai = { out: checkAiCites(out, lib) }; if (box()) box().innerHTML = aiResearchHtml();
+}
+// Keep only citations that point at something in the library; also strip any article, M- or C-number
+// written into the text that the library doesn't have.
+function checkAiCites(out, lib) {
+  let removed = 0, known = null;
+  const knownRefs = () => known ||= new Set(ED.chapters.flatMap(c => c.blocks.map(b => (b.r || "").toUpperCase()).filter(Boolean))); // every section number the JCAM uses
+  const str = v => typeof v === "string" ? v.trim() : "";
+  const scrub = t => t.replace(/\b(M|C)-?(\d{4,5})\b/g, (m, k, n) => { const num = `${k}-${n.padStart(5, "0")}`; if (k === "M" && RES.all.some(x => (x.t || "").toUpperCase() === num)) return m; removed++; return "[citation removed]"; })
+    .replace(/\bArticle\s+(\d{1,2})(?:\.(\d{1,2})((?:\.[A-Za-z0-9]{1,3})*))?/g, (m, a, s, rest) => {
+      if (!IX.chById.has("a" + a)) { removed++; return "[citation removed]"; }
+      if (!s) return m;
+      const want = ["a" + a, s, ...(rest || "").toUpperCase().split(".").filter(Boolean)], id = resolveRef(a, s, (rest || "").toUpperCase());
+      if (id && id.toUpperCase() === want.join("-").toUpperCase() || knownRefs().has([a, s, ...want.slice(2)].join(".").toUpperCase())) return m;
+      removed++; return "Article " + (id ? id.slice(1).split("-").join(".") : a); // keep only the part that exists
+    });
+  const points = (Array.isArray(out && out.points) ? out.points : []).slice(0, 8).map(p => {
+    const cites = []; for (const id of Array.isArray(p && p.cites) ? p.cites : []) { const x = lib.get(String(id).trim()); if (x) { if (!cites.includes(x)) cites.push(x); } else removed++; }
+    return { title: scrub(str(p && p.title)).slice(0, 200), text: scrub(str(p && p.text)).slice(0, 2000), cites };
+  }).filter(p => p.title || p.text);
+  for (const x of points.flatMap(p => p.cites)) if (x.kind === "p") { const d = x.d, k = rsKey(d); if (!RS.picked.has(k)) { RS.picked.set(k, x.p); const cb = $(`[data-pick="${CSS.escape(k)}"]`); if (cb) cb.checked = true; } } // what Claude relied on is ticked to cite
+  const n = $("#rspicked"); if (n) n.textContent = `${RS.picked.size} passage${RS.picked.size === 1 ? "" : "s"} ticked will be cited`;
+  return { summary: scrub(str(out && out.summary)).slice(0, 1200), points, questions: (Array.isArray(out && out.questions) ? out.questions : []).map(q => scrub(str(q)).slice(0, 300)).filter(Boolean).slice(0, 10), removed };
+}
+
 // ---------- local MOUs ----------
 let lmous = [], lmouPages = {}, lmouDocs = [], lCur = null, lDraft = null;
 function rebuildLmouDocs() {
@@ -1643,7 +1870,7 @@ $("#v-ed").addEventListener("click", async e => {
       const r = await shFetch("api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: key }) });
       const j = await r.json();
       const h = await (await shFetch("api/health", { cache: "no-store" })).json();
-      SH = makeCaps(h); S.sample = SH.sample; S.sampleImages = !!SH.sample;
+      SH = makeCaps(h); S.sample = SH.sample; S.sampleImages = !!SH.sample; syncEnh();
       toast(j.ai ? "Claude drafting is on" : "Key removed"); renderEd();
     } catch (err) { toast("Couldn't save the key"); }
     return;
@@ -2020,6 +2247,7 @@ function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === "search") { setView("search"); runSearch(); return; }
   if (h === "saved") { setView("saved"); renderSaved(); return; }
+  if (h === "research") { setView("research"); renderResearch(); if (RS.enh != null) { const t = RS.enh; RS.enh = null; $("#rstext").value = t; if (t) runResearch(t, { ai: true }); else $("#rstext").focus(); } return; }
   if (h === "grievances") { setView("griev"); renderGriev(); return; }
   if (h === "lmou") { setView("lmou"); renderLmou(); return; }
   if (h === "forms") { setView("forms"); renderForms(); return; }
@@ -2163,11 +2391,11 @@ async function start() {
   route();
   if (!SH) connect();
   else if (SH.health.updateCheck) setTimeout(showUpdateNotice, 2500);
-  loadResources().then(() => { if (view === "search") runSearch(); });
+  loadResources().then(() => { if (view === "search") runSearch(); if (view === "research" && RS.out) runResearch(RS.text); });
 }
 async function connect(local) {
   const [db, user, assets, sample, downloads] = await Promise.all([cap("db"), cap("user"), cap("assets"), cap("sample"), cap("downloads")]);
-  S.assets = assets; S.sample = sample; S.downloads = downloads;
+  S.assets = assets; S.sample = sample; S.downloads = downloads; syncEnh();
   if (sample) { try { S.sampleImages = !!(await sample.limits()).images; } catch (e) { S.sampleImages = false; } }
   if (user) { try { S.uid = await user.id(); } catch (e) { } try { S.canEdit = await user.canEdit(); } catch (e) { S.canEdit = null; } }
   if (db) {

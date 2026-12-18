@@ -7,9 +7,9 @@ import path from "node:path";
 
 // Features the page may report. The server counts sign-ins, signups, Claude requests and contact messages itself.
 export const PAGE_EVENTS = new Set([
-  "view:read", "view:search", "view:saved", "view:griev", "view:lmou", "view:forms", "view:man", "view:res", "view:ed", "view:help",
+  "view:read", "view:research", "view:search", "view:saved", "view:griev", "view:lmou", "view:forms", "view:man", "view:res", "view:ed", "view:help",
   "search", "passage_saved", "grievance_new", "docx_export", "lmou_upload", "form_upload",
-  "form8190", "griev_file", "griev_export", "griev_calendar",
+  "form8190", "research", "research_ai", "griev_file", "griev_export", "griev_calendar",
 ]);
 const KEEP_DAYS = 400;
 // Days follow the server's clock (set TZ in the container to count by your own time zone).

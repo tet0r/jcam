@@ -25,6 +25,8 @@ Please report security issues privately through GitHub: **Security → Report a 
 - Strict security headers are sent: Content-Security-Policy, frame blocking, no referrer, nosniff, and others.
 - Uploaded files are served so they can never run script in the app (sandboxed or script-free, with nosniff). Unknown file types are served as downloads only.
 - The PDF download only fetches `https://*.nalc.org` (the JCAM) and `https://fromatoarbitration.com/wp-content/uploads/….pdf` (the USPS manuals), and every redirect is checked against those rules. Downloads are capped in size.
+- The Resources index is fetched by the server, at most once a day when the app is used, from fromatoarbitration.com and nalc.org only (redirects elsewhere are refused). It keeps titles, summaries and links, never the files. Links are kept only if they are `https:`, and MRS links only to nalc.org or NALC's file host.
+- When someone searches, the server passes the search words (nothing else: no name, account or other data) to NALC's MRS search on nalc.org to find matches inside the M-documents. Results are kept for 10 minutes and the searches are rate limited. `JCAM_RESOURCES=off` turns this off.
 - The Claude proxy accepts only the app's own function tools, so no server tools (web search, code execution, MCP) can be switched on through it. It is rate-limited and uses a fixed model.
 - The API key is stored only in `settings.json` (mode 600), encrypted on the server. It is never sent to the browser and never included in backups.
 - The container runs as a non-root user on a read-only root filesystem, with all capabilities dropped and `no-new-privileges`. Only `/data` is writable.

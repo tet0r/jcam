@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream";
 import { createRequire } from "node:module";
 import Anthropic from "@anthropic-ai/sdk";
-import { COLLECTIONS, SOURCE, parseCollection } from "./resources.js";
+import { COLLECTIONS, SOURCE, MRS, parseCollection, parseMrsIndex, mrsDocItems } from "./resources.js";
+import zlib from "node:zlib";
 import { readDocx, pickTitle, titleKey, titleMatch } from "./docx.js";
 
 const require = createRequire(import.meta.url);
@@ -325,27 +326,59 @@ export async function startServer({
     return upd;
   };
 
-  // ---- steward resources: a daily link index of fromatoarbitration.com (titles and links only) ----
+  // ---- steward resources: a daily link index of fromatoarbitration.com and NALC's Materials Reference System (text and links only) ----
   const resFile = path.join(dataDir, "resources.json");
   let resIndex = null, resBusy = null;
   try { resIndex = JSON.parse(await fsp.readFile(resFile, "utf8")); } catch { }
-  const fetchPage = async url => {
-    const r = await fetch(url, { headers: { "user-agent": "steward-helper" }, redirect: "follow", signal: AbortSignal.timeout(30000) });
+  let resGz = null; // the index, compressed once for sending
+  const RES_HOST = /(^|\.)(fromatoarbitration\.com|nalc\.org)$/i;
+  const fetchPage = async (url, json = false, timeout = 30000) => {
+    const r = await fetch(url, { headers: { "user-agent": "steward-helper", ...(json ? { accept: "application/json" } : {}) }, redirect: "follow", signal: AbortSignal.timeout(timeout) });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    if (!/(^|\.)fromatoarbitration\.com$/i.test(new URL(r.url).hostname)) throw new Error("unexpected redirect");
+    if (!RES_HOST.test(new URL(r.url).hostname)) throw new Error("unexpected redirect");
     const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 8 * MB) throw new Error("page too large");
-    return buf.toString("utf8");
+    return json ? JSON.parse(buf.toString("utf8")) : buf.toString("utf8");
+  };
+  // MRS documents come 20 to a page, newest first: each day read until a page holds nothing new; once a week read them all.
+  const WEEK = 7 * 24 * 3600 * 1000;
+  const fetchMrsDocs = async prev => {
+    const known = new Map(((prev && prev.items) || []).map(i => [i.t, i]));
+    const full = !prev || !prev.full || Date.now() - prev.full > WEEK;
+    const got = []; let pages = 1, total = 0;
+    for (let page = 1; page <= pages && page <= 400; page++) {
+      const j = await fetchPage(`${MRS.list}?q=&page=${page}`, true);
+      pages = Math.max(1, +j.totalPages || 1); total = +j.total || 0;
+      const items = mrsDocItems(j); got.push(...items);
+      if (!full && items.length && items.every(i => known.has(i.t))) break;
+      await new Promise(ok => setTimeout(ok, 150)); // go easy on NALC's site
+    }
+    const merged = full && got.length >= total * 0.9 ? new Map(got.map(i => [i.t, i])) : new Map([...known, ...got.map(i => [i.t, i])]);
+    const items = [...merged.values()].sort((a, b) => b.t.localeCompare(a.t, "en", { numeric: true }));
+    return { items, full: full ? Date.now() : prev.full };
   };
   const refreshResources = () => resBusy || (resBusy = (async () => {
     const out = { source: SOURCE, fetched: Date.now(), collections: [] };
-    for (const c of COLLECTIONS) {
-      const prev = resIndex && resIndex.collections && resIndex.collections.find(x => x.id === c.id);
-      try { out.collections.push({ ...c, items: parseCollection(await fetchPage(c.url), c.url, c.title) }); }
-      catch (e) { log("resources:", c.id, e.message); out.collections.push({ ...c, items: prev ? prev.items : [], stale: true }); }
-    }
-    if (out.collections.some(c => c.items.length)) { resIndex = out; await fsp.writeFile(resFile, JSON.stringify(out), { mode: 0o600 }); }
+    const prevOf = id => resIndex && resIndex.collections && resIndex.collections.find(x => x.id === id);
+    const one = async (c, get) => {
+      const prev = prevOf(c.id);
+      try { out.collections.push({ ...c, ...(await get(prev)) }); }
+      catch (e) { log("resources:", c.id, e.message); out.collections.push({ ...(prev || {}), ...c, items: prev ? prev.items : [], stale: true }); }
+    };
+    for (const c of COLLECTIONS) await one(c, async () => ({ items: parseCollection(await fetchPage(c.url), c.url, c.title) }));
+    await one(MRS.docs, fetchMrsDocs);
+    await one(MRS.index, async () => { const items = parseMrsIndex(await fetchPage(MRS.page)); if (!items.length) throw new Error("no index entries found"); return { items }; });
+    if (out.collections.some(c => c.items.length)) { resIndex = out; resGz = null; await writeAtomic(resFile, JSON.stringify(out)); }
     return resIndex;
   })().finally(() => { resBusy = null; }));
+  // Live search inside the text of every M-document, through NALC's own search (results kept 10 minutes).
+  const mrsCache = new Map();
+  const mrsSearch = async q => {
+    const hit = mrsCache.get(q); if (hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.j;
+    const j = await fetchPage(`${MRS.list}?${new URLSearchParams({ q, page: "1" })}`, true, 15000);
+    const out = { total: +j.total || 0, documents: mrsDocItems(j).map((it, i) => { const d = j.documents.find(x => x.number === it.t) || {}; return { ...it, ...(typeof d.snippet === "string" && d.snippet ? { snip: d.snippet.slice(0, 600), pdf: !!d.fromPdf } : {}) }; }) };
+    mrsCache.set(q, { t: Date.now(), j: out }); if (mrsCache.size > 300) mrsCache.delete(mrsCache.keys().next().value);
+    return out;
+  };
 
   // ---- request helpers ----
   const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2" };
@@ -383,6 +416,7 @@ export async function startServer({
   const mailRate = limiter(5, 60 * 60 * 1000);    // emails asked for, per address and per account
   const statsRate = limiter(60, 10 * 60 * 1000);  // usage reports per account
   const contactRate = limiter(5, 60 * 60 * 1000); // Contact us messages per account
+  const mrsRate = limiter(120, 10 * 60 * 1000);    // MRS text searches per account or address
 
   const cookies = req => Object.fromEntries(String(req.headers.cookie || "").split(";").map(s => s.trim()).filter(Boolean).map(s => { const i = s.indexOf("="); return [s.slice(0, i), s.slice(i + 1)]; }));
   const checkAuth = req => {
@@ -683,10 +717,22 @@ export async function startServer({
       // steward resources index
       if (p === "/api/resources" && req.method === "GET") {
         if (!resources) return send(res, 200, { disabled: true });
-        const old = !resIndex || Date.now() - resIndex.fetched > 24 * 3600 * 1000;
+        const old = !resIndex || Date.now() - resIndex.fetched > 24 * 3600 * 1000 || !resIndex.collections.some(c => c.id === MRS.docs.id); // (a copy from before the MRS was added: fetch it now)
         if (url.searchParams.get("refresh") === "1" || !resIndex) { try { await refreshResources(); } catch (e) { log("resources:", e.message); } }
         else if (old) refreshResources().catch(() => { }); // serve the cached copy, refresh in the background
-        return send(res, resIndex ? 200 : 502, resIndex || { code: "unavailable", message: "Couldn't reach fromatoarbitration.com." });
+        if (!resIndex) return send(res, 502, { code: "unavailable", message: "Couldn't reach the resource sites." });
+        if (!/\bgzip\b/.test(req.headers["accept-encoding"] || "")) return send(res, 200, resIndex);
+        if (!resGz) resGz = zlib.gzipSync(JSON.stringify(resIndex));
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip", "Cache-Control": "no-store", Vary: "Accept-Encoding" });
+        return res.end(resGz);
+      }
+      if (p === "/api/mrs/search" && req.method === "GET") {
+        if (!resources) return send(res, 200, { disabled: true });
+        const q = (url.searchParams.get("q") || "").replace(/\s+/g, " ").trim().slice(0, 100);
+        if (q.length < 2) return send(res, 400, { code: "invalid_argument" });
+        if (!mrsRate(me ? "u:" + me.id : "ip:" + ipOf(req))) return send(res, 429, { code: "rate_limited" });
+        try { return send(res, 200, await mrsSearch(q.toLowerCase())); }
+        catch (e) { log("MRS search:", e.message); return send(res, 502, { code: "unavailable", message: "Couldn't reach nalc.org." }); }
       }
 
       // updates

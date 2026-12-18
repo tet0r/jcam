@@ -59,7 +59,7 @@ The app shows a notice when a new version is out.
   - Completed grievances are kept in their own list.
 - **Manuals and local MOUs**: add the ELM, M-39 and M-41, or upload your LMOU PDFs. Each one is shown just as it is, and any selectable text shows up in Search.
 - **Forms**: blank PS forms (1571, 1767, 3189, 3971, 3996, 4056) and a TACS hours-code list are included. Upload the other PDF and Word forms you use often (RFIs, steward time requests) and sort them into categories. PDFs open in the browser; Word files download.
-- **Resources**: a searchable index of steward material from [From A to Arbitration](https://fromatoarbitration.com/).
+- **Resources**: NALC's [Materials Reference System](https://nalc.org/workplace-issues/resources/materials-reference-system) (every M-document with its summary, and the MRS index by topic) and the steward material collected by [From A to Arbitration](https://fromatoarbitration.com/). Search includes the MRS summaries and, on a server, NALC's own search of the text inside the M-documents. M- and C-numbers in the JCAM open NALC's copy.
 - **Backups**: download everything as one file and restore it anywhere. Daily automatic snapshots.
 - **New JCAM editions**: load a new year's JCAM in Settings. It shows what changed, and your saved citations carry over.
 - **Help**: a built-in guide to every part of the app, always on the Help tab (or the **?** at the top). It opens by itself the first time each person signs in.
@@ -112,7 +112,7 @@ If the key is missing or wrong, the server won't start rather than risk damaging
 | `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. With accounts off and no password, the server answers only to IP addresses and local names unless the name is listed here. |
 | `ANTHROPIC_API_KEY` | – | Turns on AI features. You can also paste a key in Settings, or sign in with `ant auth login` on the host. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
-| `JCAM_RESOURCES` | on | `off` hides the resources index and stops its daily fetch |
+| `JCAM_RESOURCES` | on | `off` hides the resources index, stops its daily fetch and turns off the MRS text search |
 | `JCAM_UPDATE_CHECK` | on | `off` stops the checks for new app versions and JCAM editions |
 
 Without Compose:

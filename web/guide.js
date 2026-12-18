@@ -119,7 +119,13 @@ export function guideTopics(c) {
     </ul>`);
 
   add("resources", "Steward resources", `
-    <p><b>Resources</b> is an index of material collected by From A to Arbitration: handbooks, file-building material, grievance starters, arbitration citations and LMOUs. Pick a collection or type to filter it. Links open the original on that website.</p>`);
+    <p><b>Resources</b> is an index of steward material. Pick a collection or type to filter it. Links open the original on the website that has it.</p>
+    <ul>
+      <li><b>NALC MRS documents</b>: every M-document in NALC's Materials Reference System, newest first, with its date and summary.</li>
+      <li><b>NALC MRS index</b>: the MRS by topic (204Bs, overtime, discipline and so on), with a short summary of each settlement and award.</li>
+      <li>Handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by From A to Arbitration.</li>
+    </ul>
+    <p class="gtip">Searches include the MRS too: matches in its summaries${c.server ? ", then what NALC's own search finds inside the text of the documents" : ""}. M- and C-numbers in the JCAM open the document.</p>`);
 
   add("account", "Your account and privacy", `
     <h3>Your account</h3>

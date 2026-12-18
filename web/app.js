@@ -197,7 +197,7 @@ function linkify(h, inBook) {
   h = h.replace(/(JCAM\s+pages?\s+)(\d{1,2}-\d{1,3})/g, (m, a, p) => IX.pageMap.has(p) ? `${a}<a class="xref" href="#p${p}">${p}</a>` : m);
   h = h.replace(/\b([CM])-(\d{5})\b/g, (m, l, n) => {
     const r = RES.cites.get(l + n);
-    return r ? `<a class="cite" href="${esc(r.u)}" target="_blank" rel="noopener noreferrer" title="Open ${m} (via From A to Arbitration)">${m}</a>` : `<span class="cite" title="NALC arbitration / Materials Reference citation">${m}</span>`;
+    return r ? `<a class="cite" href="${esc(r.u)}" target="_blank" rel="noopener noreferrer" title="Open ${m} (${r.h === "nalc.org" ? "NALC Materials Reference System" : "via From A to Arbitration"})">${m}</a>` : `<span class="cite" title="NALC arbitration / Materials Reference citation">${m}</span>`;
   });
   return h;
 }
@@ -420,10 +420,30 @@ function runSearch() {
       const c = ED.chapters[d.ci], b = c.blocks[d.bi];
       return `<a class="res" href="#b${d.ci}-${d.bi}"><div class="meta"><span class="tag ${d.k === "c" ? "" : "e"}">${d.k === "c" ? "Contract" : "JCAM"}</span><span>${esc(chLabel(c))}${b.r && b.r !== c.num ? " · " + esc(b.r) : ""}</span><span>p. ${esc(b.pg)}</span></div><div class="snip">${snippet(d.t, terms)}</div></a>`;
     }).join("") || "";
-  const rr = resSearch(q, 8);
-  if (rr.total) box.innerHTML += `<h3 style="margin-top:24px">Steward resources <span class="mute small" style="font-weight:400">${rr.total} match${rr.total === 1 ? "" : "es"} · links to other sites</span></h3>` + rr.items.map(resItemHtml).join("") + (rr.total > rr.items.length ? `<p><a href="#resources" data-rq="${esc(q)}">See all ${rr.total} in Resources</a></p>` : "");
+  // NALC's Materials Reference System: its summaries and index here, then NALC's own search of the PDFs' text
+  const mr = resSearch(q, 600, "", true), shown = new Set(), mrs = [];
+  for (const x of mr.items) { if (shown.has(x.u)) continue; shown.add(x.u); if (mrs.length < 8) mrs.push(x); }
+  const mrsAll = shown.size;
+  if (mrsAll || (SH && RES.data)) box.innerHTML += `<h3 style="margin-top:24px">NALC Materials Reference System <span class="mute small" style="font-weight:400">${mrsAll ? `${mrsAll} match${mrsAll === 1 ? "" : "es"} in the summaries · ` : ""}opens on nalc.org</span></h3>` + mrs.map(x => resItemHtml(x, terms)).join("") + (mrsAll > mrs.length ? `<p><a href="#resources" data-rq="${esc(q)}" data-rqc="">See all in Resources</a></p>` : "") + `<div id="mrsft"></div>`;
+  const rr = resSearch(q, 8, "", false);
+  if (rr.total) box.innerHTML += `<h3 style="margin-top:24px">Steward resources <span class="mute small" style="font-weight:400">${rr.total} match${rr.total === 1 ? "" : "es"} · links to other sites</span></h3>` + rr.items.map(x => resItemHtml(x, terms)).join("") + (rr.total > rr.items.length ? `<p><a href="#resources" data-rq="${esc(q)}">See all ${rr.total} in Resources</a></p>` : "");
   hlTerms = terms;
+  if (SH && RES.data && !RES.err && q.length >= 2) mrsTextSearch(q, new Set(mrs.map(x => x.u)));
 }
+// NALC searches the full text of every M-document; show what it finds that isn't listed above.
+let mrsSeq = 0;
+async function mrsTextSearch(q, skip) {
+  const seq = ++mrsSeq, slot = () => seq === mrsSeq && $("#mrsft");
+  if (slot()) slot().innerHTML = `<p class="mute small">Searching inside the MRS documents on nalc.org…</p>`;
+  let j; try { const r = await shFetch("api/mrs/search?q=" + encodeURIComponent(q)); j = await r.json(); if (!r.ok) throw 0; } catch { if (slot()) slot().innerHTML = `<p class="mute small">Couldn't search inside the MRS documents right now.</p>`; return; }
+  const box = slot(); if (!box || j.disabled) { if (box) box.innerHTML = ""; return; }
+  const items = (j.documents || []).filter(x => !skip.has(x.u) && /^https:\/\//.test(x.u));
+  const mark = s => esc(s).replace(/__mark__([\s\S]*?)__\/mark__/g, "<mark class=\"marked\">$1</mark>");
+  box.innerHTML = !items.length ? (j.total ? "" : `<p class="mute small">Nothing more inside the MRS documents.</p>`) :
+    `<div class="rgrp">Found inside the documents${j.total > 20 ? ` · first 20 of ${j.total}` : ""}</div>` + items.map(x => `<a class="res" href="${esc(x.u)}" target="_blank" rel="noopener noreferrer"><div class="meta"><span class="tag e">PDF</span><span>${esc(x.t)}${x.dt ? " · " + esc(fmtDay(x.dt)) : ""}</span><span>nalc.org</span></div><div class="snip">${x.snip ? (x.pdf ? "<b>From the PDF:</b> " : "") + mark(x.snip) : esc(x.d || "")}</div></a>`).join("") +
+    (j.total > 20 ? `<p><a href="${esc("https://nalc.org/workplace-issues/resources/materials-reference-system?tab=documents&q=" + encodeURIComponent(q))}" target="_blank" rel="noopener noreferrer">See all ${j.total} on nalc.org</a></p>` : "");
+}
+const fmtDay = d => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
 $("#sform").addEventListener("submit", e => { e.preventDefault(); track("search"); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
 $("#fKind").addEventListener("change", runSearch);
 $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-sid]"); if (a) { e.preventDefault(); openStarter(a.dataset.sid); } }); $("#fArt").addEventListener("change", runSearch);
@@ -1573,7 +1593,7 @@ async function loadBuiltin(onProg) {
   EDKEY = "builtin"; prepare(ed); refreshSavedKeys(); if (view) route();
 }
 
-// ---------- steward resources (link index of fromatoarbitration.com) ----------
+// ---------- steward resources (link index of fromatoarbitration.com and NALC's MRS) ----------
 const RES = { data: null, all: [], cites: new Map(), coll: "", q: "", err: "", loading: null };
 const TYPE_LABEL = { pdf: "PDF", doc: "Word", docx: "Word", xls: "Excel", xlsx: "Excel", ppt: "Slides", pptx: "Slides", rtf: "RTF", txt: "Text", jpg: "Image", png: "Image", gdoc: "Google Doc", sheet: "Sheet", link: "Link" };
 function loadResources(refresh) {
@@ -1588,25 +1608,33 @@ function loadResources(refresh) {
       for (const c of j.collections) for (const it of c.items || []) {
         if (!/^https?:\/\//i.test(it.u)) continue;
         const x = { ...it, c: c.id, ct: c.title };
-        x.lt = [x.t, x.s, x.ss, x.g, x.ct].filter(Boolean).join(" ").toLowerCase();
+        x.mrs = c.id === "mrs" || c.id === "mrsindex";
+        x.lt = [x.t, x.s, x.ss, x.g, x.ct, x.d].filter(Boolean).join(" ").toLowerCase();
         RES.all.push(x);
-        const m = /^([CM])\s*[-=–]\s*(\d{3,5})\b/i.exec(x.t); if (m) RES.cites.set(m[1].toUpperCase() + m[2].padStart(5, "0"), x);
+        const m = /^([CM])\s*[-=–]\s*(\d{3,5})\b/i.exec(x.t);
+        if (m) { const k = m[1].toUpperCase() + m[2].padStart(5, "0"), had = RES.cites.get(k); if (!had || (x.h === "nalc.org" && had.h !== "nalc.org")) RES.cites.set(k, x); } // NALC's own copy first
       }
+      // Some M-documents have no summary in NALC's list: use the MRS index's, and say where the index files them.
+      const idx = new Map(); for (const x of RES.all) if (x.c === "mrsindex" && !idx.has(x.u)) idx.set(x.u, x);
+      for (const x of RES.all) if (x.c === "mrs" && !x.d) { const i = idx.get(x.u); if (i && i.d) { x.d = i.d; x.lt += " " + i.d.toLowerCase() + " " + [i.s, i.ss].filter(Boolean).join(" ").toLowerCase(); } }
       if (view === "read" && RES.cites.size) renderChapter(curCh);
-    } catch (e) { RES.err = SH ? "Couldn't reach fromatoarbitration.com right now." : "The resource index isn't available in this version."; }
+    } catch (e) { RES.err = SH ? "Couldn't reach the resource sites right now." : "The resource index isn't available in this version."; }
   })();
   return RES.loading;
 }
-function resSearch(q, limit = 600, coll = "") {
+// mrs: true = only the MRS, false = everything else, undefined = all
+function resSearch(q, limit = 600, coll = "", mrs) {
   const { phrases, toks } = parseQ(q || "");
-  const terms = [...phrases, ...toks];
-  const hits = RES.all.filter(x => (!coll || x.c === coll) && terms.every(t => x.lt.includes(t)));
-  if (terms.length) hits.sort((a, b) => terms.filter(t => b.t.toLowerCase().includes(t)).length - terms.filter(t => a.t.toLowerCase().includes(t)).length);
+  const terms = [...phrases, ...toks].map(t => t.replace(/^([cm])-?(\d{3,4})$/, (m, l, n) => l + "-" + n.padStart(5, "0"))); // M-1664 → m-01664
+  const hits = RES.all.filter(x => (!coll || x.c === coll) && (mrs === undefined || x.mrs === mrs) && terms.every(t => x.lt.includes(t)));
+  const score = x => { const t = x.t.toLowerCase(); return terms.filter(w => t.includes(w)).length * 2 + (x.s && terms.some(w => x.s.toLowerCase().includes(w)) ? 1 : 0); };
+  if (terms.length) hits.sort((a, b) => score(b) - score(a));
   return { total: hits.length, items: hits.slice(0, limit) };
 }
-function resItemHtml(x) {
-  const where = [x.ct, x.s, x.ss, x.g].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
-  return `<a class="res" href="${esc(x.u)}" target="_blank" rel="noopener noreferrer"><div class="meta"><span class="tag e">${esc(TYPE_LABEL[x.ty] || "Link")}</span><span>${esc(where)}</span><span>${esc(x.h)}</span></div><div class="snip"><b>${esc(x.t)}</b></div></a>`;
+function resItemHtml(x, terms) {
+  const where = (x.c === "mrs" ? [x.ct] : [x.ct, x.s, x.ss, x.g]).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
+  const d = x.d ? (x.d.length > 420 ? x.d.slice(0, 400).replace(/\s+\S*$/, "") + "…" : x.d) : "";
+  return `<a class="res" href="${esc(x.u)}" target="_blank" rel="noopener noreferrer"><div class="meta"><span class="tag e">${esc(TYPE_LABEL[x.ty] || "Link")}</span><span>${esc(where)}</span><span>${esc(x.h)}</span></div><div class="snip"><b>${markTerms(esc(x.t + (x.dt ? " · " + fmtDay(x.dt) : "")), terms)}</b>${d ? `<br><span class="small">${markTerms(esc(d), terms)}</span>` : ""}</div></a>`;
 }
 async function renderRes() {
   const w = $("#rwrap");
@@ -1614,7 +1642,7 @@ async function renderRes() {
   const d = RES.data;
   const counts = d ? Object.fromEntries(d.collections.map(c => [c.id, (c.items || []).length])) : {};
   w.innerHTML = `<h2>Steward resources</h2>
-    <p class="small mute" style="max-width:66ch">Handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by <a href="https://fromatoarbitration.com/" target="_blank" rel="noopener noreferrer">From A to Arbitration</a>. This is a list of links: files open on the site that hosts them, which owns them. Check anything you cite against the official source.${d ? ` Index updated ${esc(new Date(d.fetched).toLocaleDateString())}.` : ""}${SH ? ` <button class="btn sm" data-r="refresh">Refresh</button>` : ""}</p>
+    <p class="small mute" style="max-width:66ch">NALC's <a href="https://nalc.org/workplace-issues/resources/materials-reference-system" target="_blank" rel="noopener noreferrer">Materials Reference System</a> (every M-document with its summary, and the MRS index by topic), plus handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by <a href="https://fromatoarbitration.com/" target="_blank" rel="noopener noreferrer">From A to Arbitration</a>. This is a list of links: files open on the site that hosts them, which owns them. Check anything you cite against the official source.${d ? ` Index updated ${esc(new Date(d.fetched).toLocaleDateString())}.` : ""}${SH ? ` <button class="btn sm" data-r="refresh">Refresh</button>` : ""}</p>
     ${RES.err ? `<div class="empty">${esc(RES.err)}</div>` : ""}
     ${d ? `<div class="chips" role="group" aria-label="Collection"><button class="btn sm" data-rc="" aria-pressed="${!RES.coll}">All ${RES.all.length}</button>${d.collections.map(c => `<button class="btn sm" data-rc="${esc(c.id)}" aria-pressed="${RES.coll === c.id}">${esc(c.title)} ${counts[c.id]}${c.stale ? " (cached)" : ""}</button>`).join("")}</div>
     <input type="search" id="rq" value="${esc(RES.q)}" placeholder="Filter: steward time, Article 17, M-01664, Tucson…" aria-label="Filter resources" style="width:100%">
@@ -1626,7 +1654,8 @@ function renderResList() {
   const { total, items } = resSearch(RES.q, 600, RES.coll);
   if (!RES.q && !RES.coll) { box.innerHTML = `<p class="mute small">Pick a collection or type to filter.</p>` + RES.data.collections.map(c => `<a class="res" href="#resources" data-rc="${esc(c.id)}"><div class="meta"><span class="tag e">${(c.items || []).length}</span><span>${esc([...new Set((c.items || []).map(i => i.s).filter(Boolean))].slice(0, 6).join(" · "))}</span></div><div class="snip"><b>${esc(c.title)}</b></div></a>`).join(""); return; }
   let last = "", out = [`<p class="mute small">${total} item${total === 1 ? "" : "s"}${total > items.length ? `, showing the first ${items.length}` : ""}</p>`];
-  for (const x of items) { const g = [RES.coll ? "" : x.ct, x.s].filter(Boolean).join(" · "); if (g !== last) { out.push(`<div class="rgrp">${esc(g || "General")}</div>`); last = g; } out.push(resItemHtml(x)); }
+  const terms = parseQ(RES.q).toks.concat(parseQ(RES.q).phrases);
+  for (const x of items) { const g = [RES.coll ? "" : x.ct, x.s].filter(Boolean).join(" · "); if (g !== last) { out.push(`<div class="rgrp">${esc(g || "General")}</div>`); last = g; } out.push(resItemHtml(x, terms)); }
   box.innerHTML = out.join("");
 }
 $("#v-res").addEventListener("input", e => { if (e.target.id === "rq") { RES.q = e.target.value; renderResList(); } });
@@ -1634,7 +1663,7 @@ $("#v-res").addEventListener("click", async e => {
   const c = e.target.closest("[data-rc]"); if (c) { e.preventDefault(); RES.coll = c.dataset.rc; renderRes(); return; }
   const r = e.target.closest("[data-r=refresh]"); if (r) { r.disabled = true; await loadResources(true); renderRes(); toast(RES.err || "Index refreshed"); }
 });
-$("#sres").addEventListener("click", e => { const a = e.target.closest("[data-rq]"); if (a) { RES.q = a.dataset.rq; RES.coll = ""; } });
+$("#sres").addEventListener("click", e => { const a = e.target.closest("[data-rq]"); if (a) { RES.q = a.dataset.rq; RES.coll = a.dataset.rqc || ""; } });
 
 // ---------- backup ----------
 function backupHtml() {

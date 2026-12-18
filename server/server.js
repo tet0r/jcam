@@ -356,12 +356,28 @@ export async function startServer({
     const items = [...merged.values()].sort((a, b) => b.t.localeCompare(a.t, "en", { numeric: true }));
     return { items, full: full ? Date.now() : prev.full };
   };
+  // Anything that appears or changes after a collection's first download is stamped with when it was
+  // first seen (n) and whether it was new or updated (nw), for the New section in Resources.
+  const RES_PV = 1; // bump when a parser changes, so its different output isn't taken for new items
+  const markNew = (prev, items, id, now) => {
+    const keyOf = id === MRS.docs.id ? i => i.t : i => [i.u, i.s, i.ss, i.g].join("|");
+    const sig = i => [i.t, i.u, i.d, i.dt].join("|");
+    const old = new Map(); // a page can list the same thing more than once
+    for (const o of (prev && prev.items) || []) { const k = keyOf(o); if (!old.has(k)) old.set(k, []); old.get(k).push(o); }
+    const first = !prev || !(prev.items || []).length || prev.pv !== RES_PV;
+    for (const i of items) {
+      const same = old.get(keyOf(i)) || [], o = same.find(x => sig(x) === sig(i)) || (first && same.find(x => x.n));
+      if (o) { if (o.n) { i.n = o.n; i.nw = o.nw; } continue; }
+      if (first) continue;
+      i.n = now; i.nw = same.length ? "updated" : "new";
+    }
+  };
   const refreshResources = () => resBusy || (resBusy = (async () => {
     const out = { source: SOURCE, fetched: Date.now(), collections: [] };
     const prevOf = id => resIndex && resIndex.collections && resIndex.collections.find(x => x.id === id);
     const one = async (c, get) => {
       const prev = prevOf(c.id);
-      try { out.collections.push({ ...c, ...(await get(prev)) }); }
+      try { const got = await get(prev); markNew(prev, got.items, c.id, out.fetched); out.collections.push({ ...c, ...got, pv: RES_PV, since: (prev && prev.since) || out.fetched }); }
       catch (e) { log("resources:", c.id, e.message); out.collections.push({ ...(prev || {}), ...c, items: prev ? prev.items : [], stale: true }); }
     };
     for (const c of COLLECTIONS) await one(c, async () => ({ items: parseCollection(await fetchPage(c.url), c.url, c.title) }));

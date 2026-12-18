@@ -118,7 +118,8 @@ h3{font:600 16px/1.3 Inter,sans-serif;margin:18px 0 8px}
 .btn:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 16px}
-.filters select,.filters label{font-size:14px}
+.filters select,.filters label{font-size:14px}.filters:not(:has(select:not([hidden]))){display:none}
+.stabs{margin:4px 0 8px}.stabs .btn{flex:none;white-space:nowrap}.stabs .btn .mute{font-weight:400;margin-left:2px}.stabs .btn[aria-pressed=true] .mute{color:inherit;opacity:.75}
 select,input[type=text],input[type=date],input[type=email],input[type=password],input[type=url],input[type=number],textarea{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px 11px;font-size:16px;min-height:44px}
 textarea{width:100%;min-height:110px;resize:vertical;line-height:1.5}
 .res{display:block;padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;text-decoration:none;color:var(--ink)}
@@ -228,9 +229,11 @@ dialog.contact .cform{display:grid;gap:12px}dialog.contact label{display:grid;ga
     <section class="view" id="v-read"><article class="doc" id="doc"></article></section>
     <section class="view" id="v-search"><div class="wrap" style="max-width:860px">
       <h2>Search</h2>
+      <div class="chips stabs" id="stabs" role="group" aria-label="Where the results come from"></div>
       <div class="filters">
-        <select id="fKind" aria-label="Text type"><option value="">All text</option><option value="c">Contract language only</option><option value="e">JCAM explanation only</option><option value="l">Local MOUs only</option><option value="s">Grievance starters only</option><option value="m">USPS manuals only</option><option value="m:elm">ELM only</option><option value="m:m39">M-39 only</option><option value="m:m41">M-41 only</option></select>
-        <select id="fArt" aria-label="Article"><option value="">All articles</option></select>
+        <select id="fKind" aria-label="Text type" hidden><option value="">Contract and JCAM</option><option value="c">Contract language only</option><option value="e">JCAM explanation only</option></select>
+        <select id="fArt" aria-label="Article" hidden><option value="">All articles</option></select>
+        <select id="fMan" aria-label="Manual" hidden><option value="">All manuals</option><option value="elm">ELM</option><option value="m39">M-39</option><option value="m41">M-41</option></select>
       </div>
       <div id="sres"></div></div></section>
     <section class="view" id="v-saved"><div class="wrap" style="max-width:860px"><h2>Saved passages</h2><p class="mute">Tap any paragraph while reading and choose Save. Notes stay with each passage.</p><div id="savedList" class="list"></div></div></section>

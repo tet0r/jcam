@@ -51,7 +51,7 @@ export function guideTopics(c) {
       <tr><th>8.5.G</th><td>Jumps to that section.</td></tr>
       <tr><th>p 15-3</th><td>Jumps to that page of the JCAM.</td></tr>
     </table>
-    <p>Use the two menus above the results to narrow them: by kind of text (contract language only, JCAM explanation only, local MOUs, starters or a single manual) and by article.</p>
+    <p>Results are sorted into tabs by where they come from: <b>All</b>, <b>JCAM &amp; Contract</b>, <b>Manuals</b>, <b>Local MOUs</b>, <b>Grievance starters</b>, <b>NALC MRS</b> and <b>Resources</b>. Each tab shows how many it found. In <b>JCAM &amp; Contract</b> you can narrow them to contract language or the JCAM explanation, and to one article. In <b>Manuals</b>, to one manual.</p>
     ${tip("Search finds words, not meanings. If nothing comes up, try a shorter or different word: “bypass” instead of “bypassed”, or “ODL” and “overtime desired list”.")}`);
 
   add("saved", "Saved passages", `
@@ -115,7 +115,7 @@ export function guideTopics(c) {
     <ul>
       <li>pick it from the book menu above the article list to read it,</li>
       <li>references such as “ELM 513.361” or “M-39 Section 242” in the JCAM open the right section,</li>
-      <li>search covers it too. Use the kind-of-text menu to search one manual only.</li>
+      <li>search covers it too. The <b>Manuals</b> tab of the results lets you pick one manual.</li>
     </ul>`);
 
   add("resources", "Steward resources", `
@@ -125,6 +125,7 @@ export function guideTopics(c) {
       <li><b>NALC MRS index</b>: the MRS by topic (204Bs, overtime, discipline and so on), with a short summary of each settlement and award.</li>
       <li>Handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by From A to Arbitration.</li>
     </ul>
+    <p>The <b>New</b> section at the top lists everything added or changed on these sites since the index was first made, newest first. New items also carry a <b>New</b> or <b>Updated</b> tag for 30 days.</p>
     <p class="gtip">Searches include the MRS too: matches in its summaries${c.server ? ", then what NALC's own search finds inside the text of the documents" : ""}. M- and C-numbers in the JCAM open the document.</p>`);
 
   add("account", "Your account and privacy", `

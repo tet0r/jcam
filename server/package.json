@@ -1,6 +1,6 @@
 {
   "name": "jcam-reader-server",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "description": "Self-hosted server for Steward Helper",

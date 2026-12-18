@@ -21,6 +21,8 @@ new MutationObserver(() => { let t = "system"; try { t = localStorage.getItem(TH
 
 // ---------- small helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
+// The article list sits right under the header, whatever height the header has.
+{ const hdr = document.querySelector("header.top"); if (hdr) new ResizeObserver(() => document.documentElement.style.setProperty("--hdr", hdr.offsetHeight + "px")).observe(hdr); }
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const strip = h => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");

@@ -12,7 +12,7 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
+    "@anthropic-ai/sdk": "^1.22.0",
     "nodemailer": "^10.6.7",
     "onnxruntime-web": "1.31.1",
     "pdf-lib": "1.17.1",

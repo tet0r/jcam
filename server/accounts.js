@@ -26,7 +26,8 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
   let store = { users: {}, sessions: {}, tokens: {} };
   try { const s = JSON.parse(await fs.readFile(file, "utf8")); if (s && typeof s === "object") store = { users: s.users || {}, sessions: s.sessions || {}, tokens: s.tokens || {} }; } catch { }
   let saveT = null;
-  const write = async () => { const tmp = file + ".tmp"; await fs.writeFile(tmp, JSON.stringify(store), { mode: 0o600 }); await fs.rename(tmp, file); };
+  let writing = Promise.resolve(); // writes take turns, so two at once can't damage the file
+  const write = () => writing = writing.catch(() => { }).then(async () => { const tmp = file + ".tmp"; await fs.writeFile(tmp, JSON.stringify(store), { mode: 0o600 }); await fs.rename(tmp, file); });
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => write().catch(e => log("saving accounts failed", e.message)), 100); };
   const saveNow = async () => { clearTimeout(saveT); await write(); };
 

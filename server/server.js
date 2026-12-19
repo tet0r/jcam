@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream";
 import { createRequire } from "node:module";
-import { openAi, PROVIDERS, isProvider, okKey, okModel } from "./ai.js";
+import { openAi, PROVIDERS, isProvider, keyOwner, okKey, okModel } from "./ai.js";
 import { COLLECTIONS, SOURCE, MRS, parseCollection, parseMrsIndex, mrsDocItems } from "./resources.js";
 import zlib from "node:zlib";
 import { readDocx, pickTitle, titleKey, titleMatch } from "./docx.js";
@@ -78,7 +78,13 @@ export async function startServer({
   const LIB = { "pdf.min.js": path.join(pdfjsDir, "build", "pdf.min.mjs"), "pdf.worker.min.js": path.join(pdfjsDir, "build", "pdf.worker.min.mjs") };
 
   // Replace a file in one step (write a copy, then rename), so a crash never leaves it half written.
-  const writeAtomic = async (file, data) => { const tmp = file + ".tmp"; await fsp.writeFile(tmp, data, { mode: 0o600 }); await fsp.rename(tmp, file); };
+  // Writes to the same file take turns: two at once would share the copy and could damage the file.
+  const writing = new Map();
+  const writeAtomic = (file, data) => {
+    const run = (writing.get(file) || Promise.resolve()).catch(() => { }).then(async () => { const tmp = file + ".tmp"; await fsp.writeFile(tmp, data, { mode: 0o600 }); await fsp.rename(tmp, file); });
+    writing.set(file, run); const done = () => { if (writing.get(file) === run) writing.delete(file); }; run.then(done, done);
+    return run;
+  };
 
   // ---- encryption at rest (server only; see vault.js): each person's data with their own key ----
   const vault = flavor !== "desktop" && !token ? await (await import("./vault.js")).openVault({ dataDir, log }) : null;
@@ -491,6 +497,7 @@ export async function startServer({
   };
   const authFail = limiter(20, 15 * 60 * 1000);   // wrong passwords per address
   const aiRate = limiter(120, 10 * 60 * 1000);     // AI requests per account or address
+  const aiBusy = new Map();                        // AI requests under way per account or address
   const aiKeyRate = limiter(30, 10 * 60 * 1000);   // API key changes per account or address
   const ipOf = req => req.socket.remoteAddress || "?";
   const authRate = limiter(30, 15 * 60 * 1000);   // sign-in, signup and reset attempts per address
@@ -637,14 +644,16 @@ export async function startServer({
         if (!aiKeyRate(me ? "u:" + me.id : "ip:" + ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many changes. Wait a few minutes." });
         const b = await readJson(req, 8192), id = aiOwner(me);
         if (!isObj(b) || !isProvider(b.provider)) return send(res, 400, { code: "invalid_argument", message: "Choose an AI service." });
-        const pr = b.provider, was = Object.hasOwn(settings.ai, id) ? settings.ai[id] : {}, a = { use: was.use, keys: { ...was.keys }, models: { ...was.models } };
-        let note = "";
+        const pr = b.provider, mine = () => { const was = Object.hasOwn(settings.ai, id) ? settings.ai[id] : {}; return { use: was.use, keys: { ...was.keys }, models: { ...was.models } }; };
+        let a = mine(), note = "";
         if (b.remove === true) {
           delete a.keys[pr];
           if (a.use === pr) a.use = Object.keys(a.keys).find(isProvider);
         } else {
           const key = typeof b.key === "string" ? b.key.trim() : "", m = typeof b.model === "string" ? b.model.trim() : "";
           if (key && !okKey(key)) return send(res, 400, { code: "invalid_argument", message: "That doesn't look like an API key." });
+          const other = key && keyOwner(key);
+          if (other && other !== pr) return send(res, 400, { code: "invalid_argument", message: `That looks like ${PROVIDERS[other].company === "Anthropic" || PROVIDERS[other].company === "OpenAI" ? "an" : "a"} ${PROVIDERS[other].company} key. Choose ${PROVIDERS[other].name} first. It wasn't sent to ${PROVIDERS[pr].company}.` });
           if (m && !okModel(m)) return send(res, 400, { code: "invalid_argument", message: "That doesn't look like a model name." });
           const use = key || a.keys[pr] || "";
           if (!use && !(pr === "anthropic" && envCreds())) return send(res, 400, { code: "invalid_argument", message: "Paste your API key." });
@@ -654,7 +663,9 @@ export async function startServer({
             if (["not_granted", "no_model"].includes(e.code)) return send(res, 400, { code: e.code, message: e.code === "no_model" ? e.message.replace(" in Settings", "") : `${PROVIDERS[pr].company} refused that API key. Check that you copied all of it.` });
             note = `Saved, but ${PROVIDERS[pr].company} couldn't be reached to check it.`;
           }
-          if (key) a.keys[pr] = key;
+          a = mine(); // other changes may have been saved while the key was checked
+          if (key) a.keys[pr] = key; else if (use && !a.keys[pr]) return send(res, 409, { code: "invalid_argument", message: "That key was just removed. Paste it again to use it." });
+          if (m) a.models[pr] = m; else delete a.models[pr];
           a.use = pr;
         }
         if (acct && !acct.userFor(sid)) return send(res, 401, { code: "signin", message: "Sign in first." }); // removed while the key was checked
@@ -892,6 +903,9 @@ export async function startServer({
         const use = aiFor(me);
         if (!use) return send(res, 503, { code: "not_granted", message: "Add your own API key in Settings first." });
         if (!aiRate(me ? "u:" + me.id : ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many requests. Wait a few minutes." });
+        const who = me ? me.id : ipOf(req), busy = aiBusy.get(who) || 0; // a few at a time: each can hold a large request for minutes
+        if (busy >= 4) return send(res, 429, { code: "rate_limited", message: "Your earlier AI requests haven't finished. Wait for them, then try again." });
+        aiBusy.set(who, busy + 1); res.once("close", () => { const n = aiBusy.get(who) - 1; if (n > 0) aiBusy.set(who, n); else aiBusy.delete(who); });
         if (stats && me) stats.hit(me.id, "ai");
         const body = await readJson(req, LIMITS.ai);
         const messages = isObj(body) && body.messages;

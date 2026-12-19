@@ -10,6 +10,8 @@ export const PROVIDERS = {
 };
 export const isProvider = p => typeof p === "string" && Object.hasOwn(PROVIDERS, p);
 export const okKey = k => typeof k === "string" && k.length >= 8 && k.length <= 400 && !/[^\x21-\x7e]/.test(k);
+// Whose key it looks like, so one pasted under the wrong service is never sent to another company.
+export const keyOwner = k => /^sk-ant-/.test(k) ? "anthropic" : /^sk-/.test(k) ? "openai" : /^(AIza|AQ\.)/.test(k) ? "google" : "";
 export const okModel = m => typeof m === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(m);
 
 const MAX_OUT = 32000; // thinking counts towards it

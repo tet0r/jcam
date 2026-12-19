@@ -6,15 +6,15 @@ A steward's reader for the NALC–USPS **Joint Contract Administration Manual (J
 
 ## Screenshots
 
-![Reading Article 8.5](docs/screenshots/reader-dark.png)
+![Reading an article](web/help/home-dark.webp)
 
-![Search results](docs/screenshots/search-dark.png)
+![Search results](web/help/search-dark.webp)
 
-![A grievance being written](docs/screenshots/grievance-dark.png)
+![A grievance being written](web/help/griev-details-dark.webp)
 
-![The Grievances tab](docs/screenshots/grievances-dark.png)
+![The Grievances tab](web/help/griev-list-dark.webp)
 
-The grievances in the screenshots are made-up examples. Light and system themes are also available.
+The pictures use made-up grievances and sample wording, not the text of the JCAM. Light and system themes are also available.
 
 ## Install
 
@@ -72,7 +72,7 @@ The app shows a notice when a new version is out.
 - **Resources**: NALC's [Materials Reference System](https://nalc.org/workplace-issues/resources/materials-reference-system) (every M-document with its summary, and the MRS index by topic) and the steward material collected by [From A to Arbitration](https://fromatoarbitration.com/). Search includes the MRS summaries and, on a server, NALC's own search of the text inside the M-documents. M- and C-numbers in the JCAM open NALC's copy.
 - **Backups**: download everything as one file and restore it anywhere. Daily automatic snapshots.
 - **New JCAM editions**: load a new year's JCAM in Settings. It shows what changed, and your saved citations carry over.
-- **Help**: a built-in guide to every part of the app, always on the Help tab (or the **?** at the top). It opens by itself the first time each person signs in.
+- **Help**: a built-in guide to every part of the app, with a picture of each feature, always under **Help** in the menu or at the top. It opens by itself the first time each person signs in.
 - Light, dark and system themes.
 
 ## AI drafting (optional)
@@ -98,6 +98,7 @@ Change the port line in `docker-compose.yml` to `"8080:8080"` and run `docker co
 - **Members**: read everything, and keep their own grievances and saved passages. They can also upload their own local MOUs and forms. Everything a member keeps or uploads is theirs alone: nobody else sees it, admins included. The local MOUs and forms the server shares with everyone can only be changed by an admin. Each member can upload up to 1 GB.
 - **Adding people**: in **Settings → Admin → Users**, add someone with a password you give them, or leave the password blank to email them a link to choose their own.
 - **Signups and password resets** need email. In **Settings → Admin → Email and signups**, enter your mail provider's SMTP details (for Gmail: `smtp.gmail.com`, port 465, SSL on, and an [app password](https://support.google.com/accounts/answer/185833)) and the address people use to reach the app. Then you can turn on signups: people create an account, confirm their email, and are in as members. Anyone can reset a forgotten password by email.
+- **Two-step sign-in** (optional): anyone can turn it on in **Settings → Your account** with an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password and so on). Signing in then needs a 6-digit code as well as the password, and each person gets 10 one-time backup codes. If a member loses both, turn it off for them in **Settings → Admin → Users**. If the only admin is locked out, run `docker compose exec jcam node twofactor-off.js you@example.org` (in Portainer: the container's **Console**, then `node twofactor-off.js you@example.org`) and sign in with the password. The codes depend on the time, so keep the server's clock right.
 - **Statistics**: admins see how the app is used in **Settings → Admin → Statistics**: how many people are active, the most used features and the most visited sections. Only counts are kept, never what anyone searched for, wrote or uploaded. Days follow the server's clock; set `TZ` (e.g. `America/Los_Angeles`) to count by your time zone.
 - **Contact us**: the button at the top sends a message to the Steward Helper team at stewardhelper@gmail.com through the server's email, with the sender's address to reply to. Without email set up (and in the desktop app) it opens the person's own email program instead.
 - The desktop app has no accounts: it is for one person on one computer.
@@ -164,7 +165,6 @@ server/     Node server: static files, JSON store, uploads, downloads, AI proxy
 desktop/    Electron wrapper (portable .exe, installer, AppImage, dmg)
 tools/      build-edition.mjs
 starters/   grievance starters (.docx) added to the Grievances tab on first start
-docs/       screenshots
 ```
 
 ## License

@@ -152,7 +152,7 @@ export async function startServer({
 
   // ---- user accounts (see accounts.js) ----
   const acct = accounts && !token && flavor !== "desktop" ? await (await import("./accounts.js")).openAccounts({ // loaded only here, so the desktop app ships without it // the desktop and portable apps never have accounts
-    dataDir, settings, saveSettings, log,
+    dataDir, settings, saveSettings, log, vault,
     onUserRemoved: async id => { // their grievances, saved passages, LMOUs and forms, and the files they uploaded
       const pre = `data/users/${id}/`; for (const k of Object.keys(docs)) if (k.startsWith(pre)) delete docs[k]; persist();
       for (const f of await fsp.readdir(blobDir)) if (f.endsWith(".json")) { const m = await blobMeta(f.slice(0, -5)); if (m && m.owner === id) await dropBlob(f.slice(0, -5)); }
@@ -468,7 +468,7 @@ export async function startServer({
   };
 
   // ---- request helpers ----
-  const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2" };
+  const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2" };
   const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   const readBody = (req, limit) => new Promise((ok, bad) => {
     const len = +req.headers["content-length"] || 0;
@@ -501,6 +501,7 @@ export async function startServer({
   const aiKeyRate = limiter(30, 10 * 60 * 1000);   // API key changes per account or address
   const ipOf = req => req.socket.remoteAddress || "?";
   const authRate = limiter(30, 15 * 60 * 1000);   // sign-in, signup and reset attempts per address
+  const codeRate = limiter(30, 15 * 60 * 1000);   // two-step codes per address (see accounts.js for the limit per account)
   const emailFail = limiter(10, 15 * 60 * 1000);  // wrong passwords per account
   const mailRate = limiter(5, 60 * 60 * 1000);    // emails asked for, per address and per account
   const statsRate = limiter(60, 10 * 60 * 1000);  // usage reports per account
@@ -533,6 +534,7 @@ export async function startServer({
   const hostOk = req => allowedHosts.length ? allowedHosts.includes(String(req.headers.host || "").toLowerCase()) : (password || token || acct ? true : localHost(req.headers.host));
   const isHttps = req => !!req.socket.encrypted || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase() === "https";
   const sessionCookie = (req, res, t) => res.setHeader("Set-Cookie", `jcam_s=${t || ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${t ? 30 * 86400 : 0}${isHttps(req) ? "; Secure" : ""}`);
+  const deviceCookie = (req, res, t) => res.appendHeader("Set-Cookie", `jcam_d=${t}; Path=/api/auth/; HttpOnly; SameSite=Strict; Max-Age=${30 * 86400}${isHttps(req) ? "; Secure" : ""}`); // "trust this device" for two-step sign-in
   const ADMIN_ONLY = /^\/api\/(starters|backup|backups|restore|fetch-pdf|admin)(\/|$)/;
   // With accounts, a file a member uploads (their own LMOUs and forms) is theirs alone: it records its owner,
   // only they can open or delete it, and each member's files are capped in total.
@@ -575,29 +577,35 @@ export async function startServer({
       if (acct && p.startsWith("/api/auth/")) {
         if (req.method !== "POST") return send(res, 405, { code: "invalid_argument" });
         const what = p.slice(10), ip = ipOf(req);
-        if (["setup", "login", "signup", "resend", "verify", "forgot", "reset"].includes(what) && !authRate(ip)) return send(res, 429, { code: "rate_limited", message: "Too many tries. Wait 15 minutes." });
+        if (["setup", "login", "signup", "resend", "verify", "forgot", "reset", "code"].includes(what) && !(what === "code" ? codeRate : authRate)(ip)) return send(res, 429, { code: "rate_limited", message: "Too many tries. Wait 15 minutes." });
         const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" });
-        const email = String(b.email || "").trim().toLowerCase();
+        const email = String(b.email || "").trim().toLowerCase(), dev = cookies(req).jcam_d || "";
         if (["signup", "resend", "forgot"].includes(what) && (!mailRate("ip:" + ip) || (email && !mailRate("e:" + email)))) return send(res, 429, { code: "rate_limited", message: "Too many emails asked for. Wait an hour." });
         let out;
         if (what === "setup") out = await acct.setup(b, req.headers.origin || `${isHttps(req) ? "https" : "http"}://${req.headers.host}`);
         else if (what === "login") {
           if (authFail.blocked(ip) || emailFail.blocked(email)) return send(res, 429, { code: "rate_limited", message: "Too many wrong passwords. Try again in 15 minutes." });
-          out = await acct.login(b);
+          out = await acct.login(b, dev);
           if (out[0] === 401) { authFail(ip); emailFail(email); }
-          if (out[0] === 200 && stats) stats.hit(out[1].user.id, "signin");
+          if (out[2] && stats) stats.hit(out[1].user.id, "signin");
         }
+        else if (what === "code") { out = acct.code(b); if (out[2] && stats) stats.hit(out[1].user.id, "signin"); }
         else if (what === "logout") { acct.logout(sid); sessionCookie(req, res, ""); return send(res, 200, { ok: true }); }
         else if (what === "signup") out = await acct.signup(b);
         else if (what === "resend") out = acct.resend(b);
-        else if (what === "verify") { out = acct.verify(b); if (out[0] === 200 && stats) stats.hit(out[1].user.id, "signup"); }
+        else if (what === "verify") { out = acct.verify(b, dev); if (out[2] && stats) stats.hit(out[1].user.id, "signup"); }
         else if (what === "forgot") out = acct.forgot(b);
         else if (what === "reset") out = await acct.reset(b);
         else if (!me) return send(res, 401, { code: "signin", message: "Sign in first." });
-        else if (what === "password") out = await acct.changePassword(me, sid, b);
+        else if (what === "password" || what.startsWith("2fa-")) { // these check the password again, so guesses count here too
+          if (emailFail.blocked(me.email)) return send(res, 429, { code: "rate_limited", message: "Too many wrong passwords. Try again in 15 minutes." });
+          out = what === "password" ? await acct.changePassword(me, sid, b) : await acct.twofactor(me, sid, what.slice(4), b);
+          if (out[1].code === "bad_login") emailFail(me.email);
+        }
         else if (what === "profile") out = acct.profile(me, b);
         else return send(res, 404, { code: "not_found" });
         if (out[2]) sessionCookie(req, res, out[2]);
+        if (out[3]) deviceCookie(req, res, out[3]);
         return send(res, out[0], out[1]);
       }
       if (acct && !me) {

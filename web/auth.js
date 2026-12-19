@@ -1,6 +1,7 @@
 // Accounts on the self-hosted server: the sign-in screens (first-time setup, sign in, sign up,
 // email confirmation, password reset) and the account and user-management parts of Settings.
 import { shFetch } from "./selfhost.js";
+import { qrSvg } from "./qr.js";
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 async function call(url, body, method = "POST") {
@@ -21,7 +22,9 @@ export function authGate(health) {
   const box = document.createElement("main"); box.className = "authgate"; box.id = "authgate";
   document.body.append(box);
   const done = () => { history.replaceState(null, "", location.pathname + location.search); location.reload(); };
-  let screen = "signin", note = "", pendingEmail = "";
+  let screen = "signin", note = "", pendingEmail = "", ticket = "";
+  // signed in, or the password was right and the code from the authenticator app comes next
+  const next = r => { if (!r.twofactor) return done(); ticket = r.ticket; history.replaceState(null, "", location.pathname + location.search + "#signin"); go("code"); };
   const m = location.hash.match(/^#(verify|reset)=([A-Za-z0-9_-]{20,100})$/);
   const tok = m ? m[2] : "";
   if (health.setup) screen = "setup";
@@ -40,6 +43,10 @@ export function authGate(health) {
     else if (screen === "signin") h = `<h1>Sign in</h1>${notice}
       <form data-f="signin">${field("Email", "email", "email", `autocomplete="username" required value="${esc(pendingEmail)}"`)}${field("Password", "password", "password", 'autocomplete="current-password" required')}<button class="btn pri">Sign in</button></form>
       <p class="small"><a href="#forgot" data-go="forgot">Forgot your password?</a>${health.signups ? ` · <a href="#signup" data-go="signup">Create an account</a>` : ""}</p>`;
+    else if (screen === "code") h = `<h1>Enter your code</h1><p class="mute">Open your authenticator app and enter the 6-digit code for Steward Helper.</p>${notice}
+      <form data-f="code">${field("Code", "code", "text", 'autocomplete="one-time-code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="20" required')}
+        <label class="chk"><input type="checkbox" name="trust"><span>Trust this device for 30 days</span></label><button class="btn pri">Continue</button></form>
+      <p class="small mute">No phone with you? Enter one of your backup codes instead. If you don't have those either, ask an admin to turn off two-step sign-in for you.</p>${back}`;
     else if (screen === "unverified") h = `<h1>Confirm your email</h1>${notice}<p>We sent a link to <b>${esc(pendingEmail)}</b>. Open it to finish setting up your account, then sign in.</p>
       <div class="row"><button class="btn" data-a="resend">Send the link again</button></div>${back}`;
     else if (screen === "signup") h = `<h1>Create an account</h1>${notice}
@@ -51,7 +58,7 @@ export function authGate(health) {
     else if (screen === "reset") h = `<h1>Choose a new password</h1>${notice}
       <form data-f="reset">${field("New password", "password", "password", 'autocomplete="new-password" required minlength="10"')}${field("New password again", "password2", "password", 'autocomplete="new-password" required')}${PW_HINT}<button class="btn pri">Save password</button></form><p class="small mute">This signs your account out on every other device.</p><p class="small"><a href="#forgot" data-go="forgot">Send me a new link</a> · <a href="#signin" data-go="signin">Sign in</a></p>`;
     else if (screen === "verify") h = `<h1>Confirming your email…</h1>${notice}${note ? back : ""}`;
-    box.innerHTML = `<div class="authcard"><div class="authbrand">Steward Helper</div>${h}</div>`;
+    box.innerHTML = `<div class="authcard"><div class="authbrand"><img src="icon.svg" alt="">Steward Helper</div>${h}</div>`;
     const first = box.querySelector("input:not([value]), input[value='']") || box.querySelector("input");
     if (first) first.focus();
   };
@@ -71,18 +78,22 @@ export function authGate(health) {
       if (f.dataset.f === "setup") { await call("api/auth/setup", { code: v.code, name: v.name, email: v.email, password: v.password }); return done(); }
       if (f.dataset.f === "signin") {
         pendingEmail = v.email;
-        try { await call("api/auth/login", { email: v.email, password: v.password }); return done(); }
+        try { return next(await call("api/auth/login", { email: v.email, password: v.password })); }
         catch (err) { if (err.code === "unverified") { screen = "unverified"; note = ""; show(); return; } throw err; }
+      }
+      if (f.dataset.f === "code") {
+        try { await call("api/auth/code", { ticket, code: v.code, trust: !!v.trust }); return done(); }
+        catch (err) { if (err.code === "expired") { screen = "signin"; note = esc(err.message); show(); return; } const t = !!v.trust; note = esc(err.message); show(); box.querySelector('[name="trust"]').checked = t; return; }
       }
       if (f.dataset.f === "signup") { pendingEmail = v.email; await call("api/auth/signup", { name: v.name, email: v.email, password: v.password }); go("checkmail"); return; }
       if (f.dataset.f === "forgot") { pendingEmail = v.email; await call("api/auth/forgot", { email: v.email }); go("sent"); return; }
-      if (f.dataset.f === "reset") { await call("api/auth/reset", { token: tok, password: v.password }); return done(); }
+      if (f.dataset.f === "reset") { return next(await call("api/auth/reset", { token: tok, password: v.password })); }
     } catch (err) { note = esc(err.message); show(); }
     finally { btn.disabled = false; }
   });
 
   show();
-  if (screen === "verify") call("api/auth/verify", { token: tok }).then(done, err => { note = esc(err.message); show(); });
+  if (screen === "verify") call("api/auth/verify", { token: tok }).then(next, err => { note = esc(err.message); show(); });
 }
 
 // ---------- Settings: your account, users, email and signups ----------
@@ -94,6 +105,7 @@ export function renderAccount(box, health, toast, part = "me") {
   <div class="card"><p class="small" style="margin-top:0">Signed in as <b>${esc(me.email)}</b>${admin ? " · admin" : ""}.</p>
     <form class="form" data-f="profile" style="margin-bottom:12px">${field("Name", "name", "text", `value="${esc(me.name)}" autocomplete="name"`)}<div style="align-self:end"><button class="btn">Save name</button></div></form>
     <details><summary class="small">Change password</summary><form class="form" data-f="password" style="margin-top:10px">${field("Current password", "current", "password", 'autocomplete="current-password" required')}${field("New password", "password", "password", 'autocomplete="new-password" required minlength="10"')}${field("New password again", "password2", "password", 'autocomplete="new-password" required')}<div style="align-self:end"><button class="btn">Change password</button></div></form><p class="small mute">Changing it signs you out on your other devices.</p></details>
+    <div id="twostep"></div>
     <div class="row" style="margin-top:12px"><button class="btn" data-a="signout">Sign out</button></div></div>` : `<h3>Users</h3><div class="card"><div id="ulist" class="small mute">Loading…</div>
     <details style="margin-top:12px"><summary class="small">Add a user</summary><form class="form" data-f="adduser" style="margin-top:10px">${field("Email", "email", "email", "required")}${field("Name", "name")}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${field("Password", "password", "password", 'autocomplete="new-password" placeholder="Leave blank to email an invite"')}<div style="align-self:end"><button class="btn pri">Add user</button></div></form>
     <p class="small mute">Members can read everything and keep their own grievances and saved passages. Admins can also change shared content, settings and users. Leave the password blank to email them a link to choose their own (needs email set up below).</p></details></div>
@@ -104,6 +116,7 @@ export function renderAccount(box, health, toast, part = "me") {
       ? "✓ The master key comes from <code>JCAM_SECRET_KEY</code>, kept apart from the data. Keep a copy of it somewhere safe: without it, no one's data can be opened."
       : "<b>Tip:</b> the master key is in <code>secret.key</code> inside the data folder, so a copy of the whole folder includes it. Set <code>JCAM_SECRET_KEY</code> in the stack's environment (see the README) to keep it apart; the server switches over on its next start."}</p></div>` : ""}`;
 
+  if (part === "me") twoStep(box.querySelector("#twostep"), me, toast);
   const users = async () => {
     const el = box.querySelector("#ulist"); if (!el) return;
     try {
@@ -113,7 +126,7 @@ export function renderAccount(box, health, toast, part = "me") {
         <span class="row"><select data-role="${esc(u.id)}" aria-label="Role for ${esc(u.email)}"><option value="member"${u.role === "member" ? " selected" : ""}>Member</option><option value="admin"${u.role === "admin" ? " selected" : ""}>Admin</option></select>
         ${health.mail ? `<button class="btn sm" data-ureset="${esc(u.id)}">Send reset link</button>` : ""}
         ${u.id === me.id ? "" : `<button class="btn sm" data-udis="${esc(u.id)}">${u.disabled ? "Turn on" : "Turn off"}</button><button class="btn sm" data-udel="${esc(u.id)}">Delete</button>`}</span>
-        <span class="mute small">${esc(u.email)} · ${u.disabled ? "<b>turned off</b>" : u.verified ? "active" : `email not confirmed <button class="linkbtn" data-uver="${esc(u.id)}">mark confirmed</button>`}${u.lastSeen ? " · last seen " + esc(new Date(u.lastSeen).toLocaleDateString()) : ""}</span></div>`).join("");
+        <span class="mute small">${esc(u.email)} · ${u.disabled ? "<b>turned off</b>" : u.verified ? "active" : `email not confirmed <button class="linkbtn" data-uver="${esc(u.id)}">mark confirmed</button>`}${u.lastSeen ? " · last seen " + esc(new Date(u.lastSeen).toLocaleDateString()) : ""}${u.twofactor ? ` · two-step sign-in on${u.id === me.id ? "" : ` <button class="linkbtn" data-u2fa="${esc(u.id)}">turn off</button>`}` : ""}</span></div>`).join("");
       el._list = list;
     } catch (err) { el.textContent = err.message; }
   };
@@ -124,14 +137,14 @@ export function renderAccount(box, health, toast, part = "me") {
       health.mail = c.mailReady;
       el.innerHTML = `<p class="small" style="margin-top:0">Email is used for confirming signups and resetting passwords. ${c.mailReady ? "<b>It's set up.</b>" : "<b>It isn't set up yet.</b>"} Use your mail provider's SMTP details (for Gmail: smtp.gmail.com, port 465, SSL on, and an app password).</p>
         <form class="form" data-f="mailcfg">
-          ${field("Site address (used in email links)", "siteUrl", "url", `value="${esc(c.siteUrl)}" placeholder="https://jcam.example.org" required`)}
+          ${field("Site address, for links", "siteUrl", "url", `value="${esc(c.siteUrl)}" placeholder="https://jcam.example.org" required`)}
           ${field("SMTP server", "host", "text", `value="${esc(s.host)}" placeholder="smtp.gmail.com" spellcheck="false"`)}
           ${field("Port", "port", "number", `value="${esc(s.port)}" placeholder="587" min="1" max="65535"`)}
           ${field("Username", "user", "text", `value="${esc(s.user)}" autocomplete="off" spellcheck="false"`)}
           ${field("Password", "pass", "password", `autocomplete="new-password" placeholder="${s.passSaved ? "Saved — type to replace" : ""}"`)}
           ${field("From address", "from", "text", `value="${esc(s.from)}" placeholder="Steward Helper <you@example.org>"`)}
           <label class="chk" style="align-self:end"><input type="checkbox" name="secure"${s.secure ? " checked" : ""}><span>SSL/TLS (usually port 465)</span></label>
-          <div style="align-self:end" class="row"><button class="btn pri">Save</button><button class="btn" type="button" data-a="testmail"${c.mailReady ? "" : " disabled"}>Send a test email</button></div>
+          <div style="grid-column:1/-1" class="row"><button class="btn pri">Save</button><button class="btn" type="button" data-a="testmail"${c.mailReady ? "" : " disabled"}>Send a test email</button></div>
         </form>
         <p class="small mute">The password stays on this server and is never sent back to the page or put in backups.</p>
         <label class="chk" style="margin-top:8px"><input type="checkbox" id="signups"${c.signups ? " checked" : ""}${c.mailReady ? "" : " disabled"}><span>Let people create their own accounts. They confirm their email, then they're in as members. ${c.mailReady ? "" : "(Set up email first.)"}</span></label>`;
@@ -152,6 +165,11 @@ export function renderAccount(box, health, toast, part = "me") {
     if (b.dataset.ureset) return act(() => call(`api/admin/users/${b.dataset.ureset}/reset`, {}), "Reset link sent");
     if (b.dataset.uver) return act(async () => { await call("api/admin/users/" + b.dataset.uver, { verified: true }); users(); }, "Marked confirmed");
     if (b.dataset.udis) { const u = (box.querySelector("#ulist")._list || []).find(x => x.id === b.dataset.udis); return act(async () => { await call("api/admin/users/" + u.id, { disabled: !u.disabled }); users(); }, u.disabled ? "Turned on" : "Turned off; they've been signed out"); }
+    if (b.dataset.u2fa) {
+      const u = (box.querySelector("#ulist")._list || []).find(x => x.id === b.dataset.u2fa);
+      if (!u || !confirm(`Turn off two-step sign-in for ${u.email}? Make sure it's really them asking. They'll sign in with only their password until they set it up again.${health.mail ? " They'll get an email about it." : ""}`)) return;
+      return act(async () => { await call("api/admin/users/" + u.id, { twofactor: false }); users(); }, "Two-step sign-in turned off");
+    }
     if (b.dataset.udel) {
       const u = (box.querySelector("#ulist")._list || []).find(x => x.id === b.dataset.udel);
       if (!u || !confirm(`Delete ${u.email}? Their grievances and saved passages are deleted too. This can't be undone.`)) return;
@@ -179,6 +197,63 @@ export function renderAccount(box, health, toast, part = "me") {
     } catch (err) { toast(err.message); }
     finally { btn.disabled = false; }
   };
+}
+
+// ---------- two-step sign-in (your account) ----------
+function twoStep(el, me, toast) {
+  let s = null, view = "", msg = "", setup = null, codes = null;
+  const CODE = 'autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" maxlength="20" required';
+  const PASS = field("Your password", "password", "password", 'autocomplete="current-password" required');
+  const act = label => `<div class="row"><button class="btn pri">${label}</button><button class="btn" type="button" data-t="cancel">Cancel</button></div>`;
+  const draw = () => {
+    const note = msg ? `<p class="authnote" role="alert">${esc(msg)}</p>` : "";
+    let h = "";
+    if (codes) h = `<p class="small"><b>Save your backup codes.</b> Each one signs you in once if you don't have your phone. Keep them somewhere other than your phone. They won't be shown again.</p>
+      <ul class="codes">${codes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>
+      <div class="row"><button class="btn" type="button" data-t="save">Download codes</button><button class="btn" type="button" data-t="copy">Copy codes</button><button class="btn pri" type="button" data-t="saved">I've saved them</button></div>`;
+    else if (setup) h = `<ol class="small"><li>Open your authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password or similar) and add an account.</li><li>Scan this code:<div>${qrSvg(setup.uri, "QR code for your authenticator app")}</div>
+        Can't scan it? Type in this key instead: <code class="key">${esc(setup.secret.replace(/(.{4})(?=.)/g, "$1 "))}</code></li><li>Enter the 6-digit code the app shows.</li></ol>${note}
+      <form data-t="on">${field("Code from the app", "code", "text", CODE + ' inputmode="numeric"')}${act("Turn on")}</form>`;
+    else if (view === "start") h = `<p class="small">You'll need an authenticator app on your phone. First, enter your password.</p>${note}<form data-t="start">${PASS}${act("Continue")}</form>`;
+    else if (view === "off" || view === "codes") h = `<p class="small">${view === "off" ? "Without it, anyone who learns your password can sign in as you." : "Your old backup codes will stop working."}</p>${note}<form data-t="${view}">${PASS}${field("Code from your app, or a backup code", "code", "text", CODE)}${act(view === "off" ? "Turn off two-step sign-in" : "Make new backup codes")}</form>`;
+    else if (!s) h = note;
+    else if (s.on) h = `<p class="small">Signing in needs your password and a code from your authenticator app. ${s.codes === 1 ? "1 backup code" : s.codes + " backup codes"} left.${s.codes < 3 ? " <b>Make new ones soon.</b>" : ""}${s.devices ? ` ${s.devices === 1 ? "1 trusted device skips" : s.devices + " trusted devices skip"} the code.` : ""}</p>
+      <div class="row"><button class="btn" type="button" data-t="codes">New backup codes</button>${s.devices ? `<button class="btn" type="button" data-t="forget">Forget trusted devices</button>` : ""}<button class="btn" type="button" data-t="off">Turn off</button></div>`;
+    else h = `<p class="small">Asks for a code from your phone as well as your password, so a stolen password isn't enough to get in. Optional.</p><div class="row"><button class="btn" type="button" data-t="start">Turn on two-step sign-in</button></div>`;
+    el.innerHTML = `<h4>Two-step sign-in ${s ? `<span class="tag${s.on ? " l" : ""}">${s.on ? "On" : "Off"}</span>` : ""}</h4>${h}`;
+  };
+  const load = async () => { try { s = await call("api/auth/2fa-status", {}); msg = ""; } catch (err) { msg = err.message; } draw(); };
+  const focus = () => { const i = el.querySelector("input"); if (i) i.focus(); };
+  const text = () => `Steward Helper backup codes for ${me.email}\nEach code works once.\n\n${codes.join("\n")}\n`;
+  el.onclick = async e => {
+    const b = e.target.closest("button[data-t]"); if (!b) return;
+    const t = b.dataset.t; msg = "";
+    if (["start", "off", "codes"].includes(t)) { view = t; draw(); focus(); }
+    if (t === "cancel") { view = ""; setup = null; load(); }
+    if (t === "saved") { codes = null; view = ""; load(); }
+    if (t === "forget") { try { await call("api/auth/2fa-forget", {}); toast("Every device will ask for a code next time"); } catch (err) { toast(err.message); } load(); }
+    if (t === "save") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text()], { type: "text/plain" })); a.download = "steward-helper-backup-codes.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
+    if (t === "copy") {
+      let ok = false;
+      try { await navigator.clipboard.writeText(text()); ok = true; } catch { // plain http pages have no clipboard API
+        const x = document.createElement("textarea"); x.value = text(); x.style.cssText = "position:fixed;opacity:0"; document.body.append(x); x.select(); try { ok = document.execCommand("copy"); } catch { } x.remove();
+      }
+      toast(ok ? "Copied" : "Couldn't copy. Download them instead.");
+    }
+  };
+  el.onsubmit = async e => {
+    e.preventDefault(); e.stopPropagation();
+    const f = e.target, v = Object.fromEntries(new FormData(f)), t = f.dataset.t;
+    for (const b of f.querySelectorAll("button")) b.disabled = true;
+    try {
+      const r = await call("api/auth/2fa-" + t, v); msg = "";
+      if (t === "start") setup = r;
+      else if (t === "off") { view = ""; toast("Two-step sign-in is off"); return load(); }
+      else { setup = null; view = ""; codes = r.codes; if (s) s.on = true; if (t === "on") toast("Two-step sign-in is on"); }
+    } catch (err) { msg = err.message; if (err.code === "expired") { setup = null; view = "start"; } }
+    draw(); focus();
+  };
+  load();
 }
 
 // ---------- Statistics (admins) ----------

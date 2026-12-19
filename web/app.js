@@ -37,11 +37,19 @@ const LS = {
 };
 let toastT;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600); }
-function modal(html, onMount) { const c = $("#mcard").cloneNode(false); $("#mcard").replaceWith(c); c.innerHTML = html; /* a fresh card each time, so the last window's click handlers go with it */ $("#modal").classList.add("on"); onMount && onMount(c); const f = $("#mcard [autofocus]") || $("#mcard button"); f && f.focus(); }
-function closeModal() { $("#modal").classList.remove("on"); }
+let modalFrom = null;
+const behind = on => $$("header.top, .frame").forEach(x => { x.inert = on; }); // while a window is open, the page behind it is out of reach
+function modal(html, onMount) { const c = $("#mcard").cloneNode(false); $("#mcard").replaceWith(c); c.innerHTML = html; /* a fresh card each time, so the last window's click handlers go with it */ if (!$("#modal").classList.contains("on")) modalFrom = document.activeElement; $("#modal").classList.add("on"); behind(true); onMount && onMount(c); const f = $("#mcard [autofocus]") || $("#mcard button"); f && f.focus(); }
+function closeModal() { if (!$("#modal").classList.contains("on")) return; $("#modal").classList.remove("on"); behind(false); if (modalFrom && modalFrom.isConnected) modalFrom.focus({ preventScroll: true }); modalFrom = null; }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal" || e.target.closest("[data-close]")) closeModal(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); document.body.classList.remove("drawer"); } });
-async function copy(text) { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { modal(`<h3>Copy this text</h3><textarea style="min-height:240px" readonly>${esc(text)}</textarea><div class="row" style="margin-top:10px"><button class="btn" data-close>Close</button></div>`, c => c.querySelector("textarea").select()); } }
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); document.body.classList.remove("drawer"); moreMenu(false); } });
+function copyOld(text) { // browsers offer the clipboard only on https and localhost; this older way also works on a home server's http address
+  const t = document.createElement("textarea"), was = document.activeElement; t.value = text; t.readOnly = true; t.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;min-height:0;opacity:0";
+  ($("#modal").classList.contains("on") ? $("#mcard") : document.body).append(t); t.focus({ preventScroll: true }); t.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch (e) { }
+  t.remove(); if (was && was.isConnected) was.focus({ preventScroll: true }); return ok;
+}
+async function copy(text) { try { if (navigator.clipboard) await navigator.clipboard.writeText(text); else if (!copyOld(text)) throw 0; toast("Copied"); } catch (e) { modal(`<h3>Copy this text</h3><textarea style="min-height:240px" readonly>${esc(text)}</textarea><div class="row" style="margin-top:10px"><button class="btn" data-close>Close</button></div>`, c => c.querySelector("textarea").select()); } }
 const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
 const pDate = s => { if (!s) return null; const [y, m, d] = s.split("-").map(Number); return y ? new Date(y, m - 1, d) : null; };
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -117,7 +125,7 @@ const manEdLabel = k => { const M = MAN[k]; return M ? `${M.info.short}${M.ed.ed
 function renderBookPicker() {
   const s = $("#book"); if (!s) return;
   const loaded = MANUALS.filter(m => MAN[m.key]);
-  s.innerHTML = `<option value="jcam">JCAM — ${esc(ED ? ED.title : "")}</option>` + loaded.map(m => `<option value="${m.key}">${esc(m.short)} — ${esc(m.title)}</option>`).join("") + `<option value="add">${loaded.length === MANUALS.length ? "Manage manuals…" : "+ Add the ELM, M-39, M-41…"}</option>`;
+  s.innerHTML = `<option value="jcam">${esc(ED && ED.title ? ED.title : "JCAM")}</option>` + loaded.map(m => `<option value="${m.key}">${esc(m.short)} — ${esc(m.title)}</option>`).join("") + `<option value="add">${loaded.length === MANUALS.length ? "Manage manuals…" : "+ Add the ELM, M-39, M-41…"}</option>`;
   s.value = BOOK;
 }
 
@@ -183,7 +191,14 @@ $("#book").addEventListener("change", e => {
   if (v === "add") { e.target.value = BOOK; location.hash = "manuals"; return; }
   location.hash = v === "jcam" ? LS.get("jcam.lastCh", "a1") : `m/${v}/${LS.get("jcam.lastCh." + v, "")}`;
 });
-$("#menuBtn").addEventListener("click", () => document.body.classList.toggle("drawer"));
+$("#menuBtn").addEventListener("click", e => { e.stopPropagation(); if (document.body.classList.toggle("drawer")) $("#railq").focus(); });
+const moreMenu = on => { document.body.classList.toggle("more", on); $("#moreBtn").setAttribute("aria-expanded", on); }; // phones: the rest of the main menu
+$("#moreBtn").addEventListener("click", () => moreMenu(!document.body.classList.contains("more")));
+document.addEventListener("click", e => {
+  if (!e.target.closest("#tabs") || e.target.closest("#tabs a")) moreMenu(false);
+  if (!e.target.closest("#rail")) document.body.classList.remove("drawer");
+});
+$(".skip").addEventListener("click", e => { e.preventDefault(); $("#main").focus(); });
 $("#chlist").addEventListener("click", e => { if (e.target.closest("a")) document.body.classList.remove("drawer"); });
 
 // ---------- reader ----------
@@ -289,7 +304,7 @@ function renderChapter(ci) {
   } else body = groupedHtml(c.blocks, false, (b, bi) => blockHtml(b, bi, ci)); // JCAM: heading + the run under it
   const prev = ED.chapters[ci - 1], next = ED.chapters[ci + 1];
   $("#doc").innerHTML = `<div class="eyebrow">${esc(chLabel(c))} · begins page ${esc(c.page)}</div><h1>${esc(c.title)}</h1>
-    <p class="mute small" style="font-family:Inter,sans-serif">Shaded boxes are National Agreement language; plain text is the joint JCAM explanation. Tap a paragraph to save, cite, or add it to a grievance.</p>${body}
+    <p class="mute small" style="font-family:var(--ui)">Shaded boxes are National Agreement language; plain text is the joint JCAM explanation. Tap a paragraph to save, cite, or add it to a grievance.</p>${body}
     <div class="chnav">${prev ? `<a href="#${prev.id}">← ${esc(chLabel(prev))}</a>` : "<span></span>"}${next ? `<a href="#${next.id}">${esc(chLabel(next))} →</a>` : ""}</div>
     <p class="note">${esc(ED.title)} — unofficial reading copy built from the published PDF${ED.source ? ` (<a href="${/^https:\/\//.test(ED.source) ? esc(ED.source) : "#"}" target="_blank" rel="noopener">original</a>)` : ""}. Check quotes against the official document before filing.</p>`;
   renderRail();
@@ -298,7 +313,7 @@ function renderManChapter(B, ci) {
   const c = B.ed.chapters[ci]; curCh = ci; LS.set("jcam.lastCh." + B.key, c.id);
   const prev = B.ed.chapters[ci - 1], next = B.ed.chapters[ci + 1], src = /^https:\/\//.test(B.ed.source || "") ? B.ed.source : "";
   $("#doc").innerHTML = `<div class="eyebrow">${esc(B.info.short)} · ${esc(manChLabel(c))} · begins page ${esc(c.page)}</div><h1>${esc(c.title)}</h1>
-    <p class="mute small" style="font-family:Inter,sans-serif">${esc(B.info.title)}${B.ed.edition ? ", " + esc(B.ed.edition) : ""}. Section numbers are in the margin. Tap a paragraph to save, cite, or add it to a grievance.</p>${manualBody(B, c, ci)}
+    <p class="mute small" style="font-family:var(--ui)">${esc(B.info.title)}${B.ed.edition ? ", " + esc(B.ed.edition) : ""}. Section numbers are in the margin. Tap a paragraph to save, cite, or add it to a grievance.</p>${manualBody(B, c, ci)}
     <div class="chnav">${prev ? `<a href="${esc(bookHref(B.key, prev.id))}">← ${esc(manChLabel(prev))}</a>` : "<span></span>"}${next ? `<a href="${esc(bookHref(B.key, next.id))}">${esc(manChLabel(next))} →</a>` : ""}</div>
     <p class="note">${esc(B.info.short)} — unofficial reading copy built from a PDF${src ? ` (<a href="${esc(src)}" target="_blank" rel="noopener noreferrer">original</a>)` : ""}. Manuals change through Postal Bulletin revisions: check what you cite against the current official version before filing.</p>`;
   renderRail();
@@ -663,7 +678,8 @@ function pickGrievance(p) {
 function openGrievance(id) { gCur = id; LS.set("jcam.gCur", gCur); if (location.hash !== "#grievances") location.hash = "grievances"; else renderGriev(); window.scrollTo(0, 0); }
 // Settled, Withdrawn and Closed grievances are complete: they move to their own list on the Grievances tab.
 const isDone = g => DONE_STATUSES.includes(g.status);
-function setStatus(g, st) { const was = isDone(g); g.status = st; if (isDone(g) && !was) g.completed = Date.now(); if (!isDone(g)) delete g.completed; GRV.put(g); }
+const drawSteps = g => { const o = $("#gstp"); if (o) o.outerHTML = gSteps(g); };
+function setStatus(g, st) { const was = isDone(g); g.status = st; if (isDone(g) && !was) g.completed = Date.now(); if (!isDone(g)) delete g.completed; GRV.put(g); drawSteps(g); }
 function addCite(g, p) {
   if (g.cites.some(c => c.text === p.text)) return;
   g.cites.push({ src: p.src, edition: p.edition, chId: p.chId || "", lid: p.lid || "", bi: p.bi ?? null, ch: p.ch || "", pg: p.pg, ref: p.ref || "", kind: p.kind || "", text: p.text, ...(p.src === "m" ? { mk: p.mk, short: p.short, edDate: p.edDate || "" } : {}) });
@@ -756,33 +772,34 @@ function renderGriev(fromRemote) {
   if (!g) {
     const tplHtml = `<div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div>`;
     if (gView === "cal") {
-      w.innerHTML = `<h2>Grievances</h2>${gTabs()}<div id="gcal">${calHtml(list)}</div>${S.downloads ? `<div class="row"><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button></div>` : ""}`;
+      w.innerHTML = `${gHead()}<div id="gcal">${calHtml(list)}</div>${S.downloads ? `<div class="row"><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button></div>` : ""}`;
       return;
     }
-    w.innerHTML = `<h2>Grievances</h2>${gTabs()}<p class="mute">Start a grievance from a starter, or from a basic template. Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
-      <div class="grid2"><div>${SH ? startersHtml() + `<details class="tpls"><summary>Basic templates (${TEMPLATES.length}), with deadlines and checklists</summary>${tplHtml}</details>` : `<h3>New grievance</h3>${tplHtml}${startersHtml()}`}</div>
-      <div><div id="gdue">${dueHtml(list)}</div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div>
-        <div class="row" style="margin-top:14px">${S.downloads ? `<button class="btn sm" data-a="csv" title="Every grievance, open and completed, as a spreadsheet">Export spreadsheet</button><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button>` : ""}<button class="btn sm" data-a="gset">Grievance settings</button></div></div></div>`;
+    w.innerHTML = `${gHead()}<p class="lede">Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
+      <div class="grid2"><div><div id="gdue">${dueHtml(list)}</div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div>
+        <div class="row" style="margin-top:20px">${S.downloads ? `<button class="btn sm" data-a="csv" title="Every grievance, open and completed, as a spreadsheet">Export spreadsheet</button><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button>` : ""}<button class="btn sm" data-a="gset">Grievance settings</button></div></div>
+      <div class="card">${SH ? startersHtml() + `<details class="tpls"><summary>Basic templates (${TEMPLATES.length}), with deadlines and checklists</summary>${tplHtml}</details>` : `<h3>Basic templates</h3>${tplHtml}${startersHtml()}`}</div></div>`;
     return;
   }
   gMigrate(g);
   const t = tplOf(g), dls = deadlines(g), pass = passagesFor(g);
   w.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn sm" data-a="back">← All grievances</button><div class="row"><select data-f="status" aria-label="Status">${STATUSES.map(s => `<option${g.status === s ? " selected" : ""}>${s}</option>`).join("")}</select>${isDone(g) ? `<button class="btn sm" data-a="reopen">Reopen</button>` : `<button class="btn sm" data-a="done">Mark completed</button>`}<button class="btn sm" data-a="del">Delete</button></div></div>
   ${isDone(g) ? `<p class="mute small" style="margin:0 0 10px">Completed${g.completed ? " " + new Date(g.completed).toLocaleDateString() : ""} (${esc(g.status)}). It's kept under Completed grievances on the Grievances tab.</p>` : ""}
-  <input type="text" data-f="title" value="${esc(g.title)}" aria-label="Grievance title" style="width:100%;font:600 24px/1.2 'Source Serif 4',Georgia,serif;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:6px 0;margin-bottom:12px">
+  <input type="text" data-f="title" value="${esc(g.title)}" aria-label="Grievance title" class="gtitle">
+  ${gSteps(g)}
   <div class="grid2"><div>
-    <div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}<label>Local grievance #<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" data-f="gnum" value="${esc(g.gnum || "")}" style="flex:1;min-width:0">${!g.gnum && gPrefs().fmt ? `<button class="btn sm" data-a="num" title="Use the next number: ${esc(peekNumber())}">Next #</button>` : ""}</span></label>${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}</div>
-    ${gArea("Issue statement", "issue", g, "Phrase it as a question", 4)}
+    <div class="card"><h3>Details</h3><div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}<label>Local grievance #<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" data-f="gnum" value="${esc(g.gnum || "")}" style="flex:1;min-width:0">${!g.gnum && gPrefs().fmt ? `<button class="btn sm" data-a="num" title="Use the next number: ${esc(peekNumber())}">Next #</button>` : ""}</span></label>${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}</div></div>
+    <div class="card"><h3>The case</h3>${gArea("Issue statement", "issue", g, "Phrase it as a question", 4)}
     ${gArea("Facts", "facts", g, "Who, what, when, where — specific and provable", 7)}
     ${gArea("Union contentions", "contentions", g, "Why it violates the contract, citing the passages below", 9)}
     <div class="fld"><span>Cited passages <span class="mute small" style="font-weight:400">${g.cites.length} — add from the reader, Saved, or the suggestions</span></span>
       ${g.cites.map((c, i) => `<div class="pass"><div class="meta"><span>${esc(c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Art. " + c.ref + " · " : ""}p. ${c.pg}`)}</span><button class="btn sm" data-uncite="${i}">Remove</button></div>${esc(c.text.length > 500 ? c.text.slice(0, 500) + "…" : c.text)}</div>`).join("") || `<div class="empty" style="padding:14px">No passages cited yet.</div>`}</div>
-    ${gArea("Remedy requested", "remedy", g, "One per line", 5)}
-    <div class="fld"><span>Notes log <span class="mute small" style="font-weight:400">private: not in the write-up</span></span>
-      <div class="row" style="flex-wrap:nowrap;gap:6px"><input type="date" id="logd" value="${dayKey(new Date())}" aria-label="Date of the note" style="width:auto"><input type="text" id="lognew" placeholder="What happened? e.g. Asked for the clock rings; supervisor said Friday" style="flex:1;min-width:0"><button class="btn sm" data-a="log">Add</button></div>
+    ${gArea("Remedy requested", "remedy", g, "One per line", 5)}</div>
+    <div class="card"><h3>Notes log <span class="mute small" style="font-weight:400">private: not in the write-up</span></h3>
+      <div class="row"><input type="date" id="logd" value="${dayKey(new Date())}" aria-label="Date of the note" style="width:auto"><input type="text" id="lognew" placeholder="What happened? e.g. Asked for the clock rings; supervisor said Friday" style="flex:1 1 200px"><button class="btn" data-a="log">Add</button></div>
       <div id="glog">${logHtml(g)}</div></div>
-    <h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
-    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button>${SH && S.downloads ? `<button class="btn" data-a="f8190" title="The USPS-NALC Joint Step A Grievance Form, filled in from this grievance">PS Form 8190</button>` : ""}${S.downloads ? `<button class="btn" data-a="packet" title="Everything for this case in one .zip file">Case packet</button>` : ""}</div>
+    <div class="card"><h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
+    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button>${SH && S.downloads ? `<button class="btn" data-a="f8190" title="The USPS-NALC Joint Step A Grievance Form, filled in from this grievance">PS Form 8190</button>` : ""}${S.downloads ? `<button class="btn" data-a="packet" title="Everything for this case in one .zip file">Case packet</button>` : ""}</div></div>
   </div>
   <aside class="side">
     <div class="card"><h3 style="margin-top:0">Steps and time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div>
@@ -798,8 +815,23 @@ function renderGriev(fromRemote) {
   </aside></div>`;
   w._pass = pass;
 }
-const gRow = (g, inner) => `<div class="grow"><button class="gitem${g.id === gCur ? " on" : ""}" data-g="${esc(g.id)}">${inner}</button><button class="btn sm" data-ren="${esc(g.id)}" aria-label="Rename ${esc(g.title)}">Rename</button></div>`;
-function gListHtml(list) { return list.length ? list.map(g => { const n = nextDeadline(g, today()); return gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.updated).toLocaleDateString()}</span>${n ? `<span class="small gnext${n.left < 0 ? " late" : ""}">Next: ${esc(n.label)} · ${fDate(n.due)} · ${leftTxt(n.left)}</span>` : ""}`); }).join("") : `<div class="empty">No open grievances.</div>`; }
+const gHead = () => `<div class="phead"><h2>Grievances</h2><div class="row">${gTabs()}<button class="btn pri" data-a="newg">New grievance</button></div></div>`;
+function pickNew() { // start from a template or a starter, whichever fits
+  const row = (a, id, name, sub) => `<button class="gitem match" ${a}="${esc(id)}"><b>${esc(name)}</b>${sub ? `<span class="mute small">${esc(sub)}</span>` : ""}</button>`;
+  const html = q => {
+    const has = t => q.toLowerCase().split(/\s+/).every(w => t.toLowerCase().includes(w)), t = TEMPLATES.filter(x => has(x.name + " article " + x.refs.join(" "))), st = starters.filter(x => has(x.title));
+    return (t.length ? `<h4>Templates <span class="mute small" style="font-weight:400">with an issue, remedy and checklist</span></h4><div class="list">${t.map(x => row("data-nt", x.id, x.name, x.refs.length ? "Art. " + x.refs.join(", ") : "")).join("")}</div>` : "") +
+      (st.length ? `<h4>Grievance starters <span class="mute small" style="font-weight:400">ready-made write-ups</span></h4><div class="list">${st.map(x => row("data-ns", x.id, x.title)).join("")}</div>` : "") || `<div class="empty">Nothing matches. Try “blank” to start from scratch.</div>`;
+  };
+  modal(`<h3>New grievance</h3><input type="search" id="ngq" placeholder="Search templates and starters" aria-label="Search templates and starters" style="width:100%" autofocus><div id="nglist" style="max-height:56vh;overflow:auto;margin:6px -6px 0;padding:0 6px">${html("")}</div><div class="row" style="margin-top:14px"><button class="btn" data-nt="blank">Start blank</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    c.querySelector("#ngq").oninput = e => { c.querySelector("#nglist").innerHTML = html(e.target.value.trim()); };
+    c.addEventListener("click", e => { const b = e.target.closest("[data-nt],[data-ns]"); if (!b) return; if (b.dataset.ns) { openStarter(b.dataset.ns); return; } const g = newGrievance(b.dataset.nt); closeModal(); openGrievance(g.id); });
+  });
+}
+// where the case is now, at a glance
+const gSteps = g => isDone(g) ? "" : `<ol class="steps" id="gstp" aria-label="Where this grievance is">${STATUSES.filter(x => !DONE_STATUSES.includes(x)).map((x, i, l) => { const at = l.indexOf(g.status); return `<li class="${i < at ? "was" : i === at ? "at" : ""}"${i === at ? ' aria-current="step"' : ""}>${esc(x)}</li>`; }).join("")}</ol>`;
+const gRow = (g, inner) => `<div class="grow gopen"><button class="gitem${g.id === gCur ? " on" : ""}" data-g="${esc(g.id)}">${inner}</button><button class="btn sm" data-ren="${esc(g.id)}" aria-label="Rename ${esc(g.title)}">Rename</button></div>`;
+function gListHtml(list) { return list.length ? list.map(g => { const n = nextDeadline(g, today()); return gRow(g, `<b>${esc(g.title)}</b><span class="tag e" data-s="${esc(g.status)}">${esc(g.status)}</span><span class="mute small gsub">${esc([g.grievant, g.gnum, "changed " + new Date(g.updated).toLocaleDateString()].filter(Boolean).join(" · "))}</span>${n ? `<span class="small gnext${n.left < 0 ? " late" : ""}">Next: ${esc(n.label)} · ${fDate(n.due)} · ${leftTxt(n.left)}</span>` : ""}`); }).join("") : `<div class="empty">No open grievances.</div>`; }
 // Every deadline still to meet on an open grievance that is past or within the next 7 days
 function dueSoon(list) {
   const out = [];
@@ -824,7 +856,7 @@ function gDoneHtml(list) {
   if (!done.length) return `<h3>Completed grievances</h3><p class="mute small">When a grievance is settled, withdrawn or closed, set its status or press Mark completed and it's saved here.</p>`;
   const q = gDoneQ.trim().toLowerCase(), hits = q ? done.filter(g => [g.title, g.grievant, g.gnum, g.station, g.status, g.issue].join(" ").toLowerCase().includes(q)) : done;
   return `<h3>Completed grievances <span class="mute small" style="font-weight:400">${done.length}</span></h3>${done.length > 5 ? `<input type="search" id="gdq" placeholder="Search completed grievances" value="${esc(gDoneQ)}" style="width:100%;margin-bottom:8px">` : ""}
-    <div class="list" id="gdlist">${hits.map(g => gRow(g, `<b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum].filter(Boolean).join(" · ") || "—")}</span><span class="mute small">${new Date(g.completed || g.updated).toLocaleDateString()}</span>`)).join("") || `<div class="empty">No completed grievances match.</div>`}</div>`;
+    <div class="list" id="gdlist">${hits.map(g => gRow(g, `<b>${esc(g.title)}</b><span class="tag e" data-s="${esc(g.status)}">${esc(g.status)}</span><span class="mute small gsub">${esc([g.grievant, g.gnum, new Date(g.completed || g.updated).toLocaleDateString()].filter(Boolean).join(" · "))}</span>`)).join("") || `<div class="empty">No completed grievances match.</div>`}</div>`;
 }
 const leftTxt = n => n < 0 ? `${-n} day${n === -1 ? "" : "s"} past` : n === 0 ? "Due today" : `${n} day${n === 1 ? "" : "s"} left`;
 function dlHtml(dls) {
@@ -873,6 +905,7 @@ $("#gwrap").addEventListener("click", async e => {
   if (b.dataset.a === "csv") { exportCsv(); return; }
   if (b.dataset.a === "ics") { exportIcs(); return; }
   if (b.dataset.a === "gset") { grievSettings(); return; }
+  if (b.dataset.a === "newg") { pickNew(); return; }
   const g = GRV.items.get(gCur); if (!g) return;
   if (b.dataset.cite != null) { addCite(g, $("#gwrap")._pass[+b.dataset.cite]); renderGriev(); toast("Cited"); return; }
   if (b.dataset.uncite != null) { g.cites.splice(+b.dataset.uncite, 1); GRV.put(g); renderGriev(); return; }
@@ -907,7 +940,7 @@ $("#gwrap").addEventListener("change", async e => {
   if (e.target.id === "gfile") { const fs = [...e.target.files]; e.target.value = ""; await attachFiles(g, fs); return; }
   const f = e.target.dataset.f; if (!f || f === "status") return;
   if (/^d/.test(f) || /Out$/.test(f)) { // a step's date or outcome: move the status along, update the deadlines
-    const st = statusFor(g); if (st !== g.status) { g.status = st; GRV.put(g); const sel = $('[data-f="status"]'); if (sel) sel.value = st; }
+    const st = statusFor(g); if (st !== g.status) { g.status = st; GRV.put(g); const sel = $('[data-f="status"]'); if (sel) sel.value = st; drawSteps(g); }
     const box = $("#gsteps"), shown = () => box.querySelectorAll(":scope > fieldset").length, n = shown(), tmp = document.createElement("div"); tmp.innerHTML = stepsHtml(g);
     if (tmp.querySelectorAll(":scope > fieldset").length !== n) { box.innerHTML = tmp.innerHTML; const back = box.querySelector(`[data-f="${f}"]`); if (back) back.focus(); } // the next step opens
     const outEnds = { infAOut: ["Resolved", "Withdrawn"], forAOut: ["Resolved", "Withdrawn"], stepBOut: ["Resolved", "Withdrawn"], arbOut: ["Sustained", "Partly sustained", "Denied", "Settled", "Withdrawn"] }[f];
@@ -1079,7 +1112,7 @@ async function buildPacket(g, want, say) {
 }
 // ---- month calendar: deadlines and step dates of the open grievances ----
 let gView = LS.get("jcam.gView", "list"), gMonth = null;
-const gTabs = () => `<div class="chips stabs" role="group" aria-label="Grievances view"><button class="btn sm" data-gv="list" aria-pressed="${gView !== "cal"}">List</button><button class="btn sm" data-gv="cal" aria-pressed="${gView === "cal"}">Calendar</button></div>`;
+const gTabs = () => `<div class="chips stabs seg" style="margin:0" role="group" aria-label="Grievances view"><button class="btn sm" data-gv="list" aria-pressed="${gView !== "cal"}">List</button><button class="btn sm" data-gv="cal" aria-pressed="${gView === "cal"}">Calendar</button></div>`;
 function calEvents(list) {
   const by = new Map(), add = (day, e) => { if (!by.has(day)) by.set(day, []); by.get(day).push(e); };
   for (const g of list) if (!isDone(g)) {
@@ -1229,7 +1262,7 @@ function grievanceFromStarter(s) {
 function openStarter(id) {
   const s = starters.find(x => x.id === id); if (!s) { toast("That starter is gone"); return; }
   modal(`<h3 style="margin-bottom:4px">${esc(s.title)}</h3><p class="mute small" style="margin-top:0">${esc(s.name || "")} · added ${new Date(s.created).toLocaleDateString()}${s.updated && s.updated !== s.created ? ` · updated ${new Date(s.updated).toLocaleDateString()}` : ""}</p>
-    <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:15px/1.5 'Source Serif 4',Georgia,serif;border:1px solid var(--line);border-radius:8px;padding:12px">${esc(s.text || "")}</div>
+    <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:16px/1.6 var(--serif);background:var(--panel);border-radius:10px;padding:16px">${esc(s.text || "")}</div>
     <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}${S.canEdit !== false ? `<button class="btn" data-del>Delete from server</button>` : ""}<button class="btn" data-close>Close</button></div>`, c => {
     c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); openGrievance(g.id); toast("Draft started from the starter"); };
     c.querySelector("[data-cp]").onclick = () => copy(s.text || "");
@@ -1317,7 +1350,7 @@ const RS_EX = ["My supervisor made me work 2 hours of overtime on my own route, 
 function renderResearch() {
   const w = $("#rswrap");
   w.innerHTML = `<h2>Research</h2>
-    <p class="mute">Describe what happened in your own words: who, what, when. Steward Helper finds the Articles, JCAM passages, manuals, MRS documents and grievance starters that apply.${S.sample ? ` Enhanced Search adds a written analysis by ${aiName()}.` : ""}</p>
+    <p class="lede">Describe what happened in your own words: who, what, when. Steward Helper finds the Articles, JCAM passages, manuals, MRS documents and grievance starters that apply.${S.sample ? ` Enhanced Search adds a written analysis by ${aiName()}.` : ""}</p>
     <form id="rsform"><textarea id="rstext" rows="5" maxlength="4000" placeholder="e.g. My supervisor made me stay 2 hours on my own route though I'm not on the ODL…" style="width:100%">${esc(RS.text)}</textarea>
     <div class="row" style="margin-top:8px"><button class="btn pri" type="submit">Find what applies</button>${S.sample ? `<button class="btn" type="button" data-a="rsenh">Enhanced Search</button>` : ""}<button class="btn" type="button" data-a="rscopy" title="For ChatGPT, Gemini, Claude or any other chatbot. No key needed.">Copy for AI</button><span class="mute small">Try:</span>${RS_EX.map((x, i) => `<button class="btn sm" type="button" data-rsex="${i}">${esc(x.split(/[.,]/)[0].slice(0, 42))}…</button>`).join("")}</div></form>
     <p class="mute small">Leave out names and anything private: the description stays in this window${S.sample ? `, unless you use Enhanced Search, which sends it to ${aiCompany()} for ${aiName()}'s analysis` : ""}. <b>Copy for AI</b> makes a request you can paste into any chatbot yourself.</p>
@@ -1648,7 +1681,7 @@ function renderForms() {
   const cats = formCats(), byCat = new Map([...cats.map(c => [c, []]), ["", []]]);
   for (const f of list) byCat.get(cleanCat(f.cat)).push(f);
   w.innerHTML = `<h2>Forms</h2>
-    <p class="mute" style="max-width:62ch">Keep the forms you use often in one place: PS forms, RFIs, steward time requests, interview sheets. PDFs open in a new tab; Word files download.${acctMember() ? " The forms you upload are yours: only you can see them. The others come from this server, and only an admin can change them." : ""}</p>
+    <p class="lede">Keep the forms you use often in one place: PS forms, RFIs, steward time requests, interview sheets. PDFs open in a new tab; Word files download.${acctMember() ? " The forms you upload are yours: only you can see them. The others come from this server, and only an admin can change them." : ""}</p>
     ${!on ? `<div class="empty">Forms are stored on your JCAM server. Open this page from the self-hosted server or the desktop app to use them.</div>` : `
     ${canAdd ? `<div class="row" style="margin:12px 0;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">Upload forms<input type="file" id="ffiles" multiple accept=".pdf,.docx,application/pdf,${FORM_TYPES.docx}" hidden></label><label class="small" style="display:flex;gap:6px;align-items:center">Category <input type="text" id="fcat" list="fcats" value="${esc(fcat)}" placeholder="optional" maxlength="80" style="width:180px" aria-label="Category for new uploads"></label>${catList("fcats")}<span class="mute small" id="fprog">PDF or Word (.docx), several at once is fine.</span></div>` : ""}
     ${forms.length > 6 ? `<input type="search" id="fq" value="${esc(fq)}" placeholder="Filter forms" aria-label="Filter forms" style="width:100%;max-width:420px;margin:4px 0 12px">` : ""}
@@ -1795,7 +1828,7 @@ function renderLmou() {
   const canAdd = S.canEdit !== false || acctMember();
   if (!L) {
     w.innerHTML = `<h2>Local Memorandums of Understanding</h2>
-    <p class="mute" style="max-width:62ch">Upload your branch's LMOU PDFs. Each one is kept and shown just as it is. If a PDF has selectable text, that text also shows up in Search.${acctMember() ? " The ones you upload are yours: only you can see them. The others come from this server, and only an admin can change them." : ""}</p>
+    <p class="lede">Upload your branch's LMOU PDFs. Each one is kept and shown just as it is. If a PDF has selectable text, that text also shows up in Search.${acctMember() ? " The ones you upload are yours: only you can see them. The others come from this server, and only an admin can change them." : ""}</p>
     ${canAdd ? `<p class="row"><button class="btn pri" data-a="upload" ${lUploading ? "disabled" : ""}>Upload PDFs</button><input type="file" id="lfiles" multiple accept="application/pdf,image/jpeg,image/png,image/webp" hidden><span id="lprog" class="small mute" aria-live="polite"></span></p>` : ""}
     <div class="list">${lmous.map(x => `<button class="gitem" data-l="${esc(x.id)}"><b>${esc(x.title)}${x.mine && acctMember() ? ` <span class="tag">Yours</span>` : ""}</b><span class="mute small">${(n => n + (n === 1 ? " page" : " pages"))((lmouPages[x.id] || []).length)}</span><span class="mute small">${esc([x.office, x.effective].filter(Boolean).join(" · "))}</span></button>`).join("") || `<div class="empty">${canAdd ? "No local MOUs yet. Upload your PDFs here." : "No local MOUs yet."}</div>`}</div>`;
     return;
@@ -1805,7 +1838,7 @@ function renderLmou() {
   const tog = shown.length && hasText ? `<button class="btn sm" data-a="lview" aria-pressed="${lView === "text"}">${asFile ? "Show as text" : "Show the PDF"}</button>` : "";
   w.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm" data-a="list">← All local MOUs</button><div class="row">${tog}${canChange(L) ? `<button class="btn sm" data-a="edit">${shown.length ? "Rename" : "Edit text"}</button><button class="btn sm" data-a="ldel">Delete</button>` : ""}</div></div>
     <article class="doc${asFile ? " lmfile" : ""}"><div class="eyebrow">Local MOU${L.office ? " · " + esc(L.office) : ""}${L.effective ? " · " + esc(L.effective) : ""}</div><h1>${esc(L.title)}</h1>
-    ${(L.files || []).length ? `<p class="small" style="font-family:Inter,sans-serif">Original${L.files.length > 1 ? "s" : ""}: ${L.files.map(f => f.local ? esc(f.name) : `<a href="_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
+    ${(L.files || []).length ? `<p class="small" style="font-family:var(--ui)">Original${L.files.length > 1 ? "s" : ""}: ${L.files.map(f => f.local ? esc(f.name) : `<a href="_blob/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join(" · ")}</p>` : ""}
     ${asFile ? `<div id="lmpdf" class="lmpdf" aria-label="${esc(L.title)}, as the original pages"><p class="mute small">Opening…</p></div>` : lmouBody(L)}</article>`;
   lmouShow = asFile ? showLmouFiles(L, $("#lmpdf")) : Promise.resolve();
 }
@@ -2038,7 +2071,7 @@ function renderEd() {
     ${edList.map(x => `<div class="gitem"><b>${esc(x.title)}</b><span class="row">${canAdmin ? `<button class="btn sm" data-use="${esc(x.id)}" ${EDKEY === x.id ? "disabled" : ""}>Use</button><button class="btn sm" data-edel="${esc(x.id)}">Remove</button>` : ""}</span><span class="mute small">${esc(x.built || "")} · ${x.where === "device" ? "this device only" : "shared"}</span></div>`).join("")}
   </div>`;
   const updates = `${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">Steward Helper ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
-  const tabBar = tabs ? `<div class="chips stabs" role="group" aria-label="Settings sections"><button class="btn sm" data-edtab="me" aria-pressed="${!adm}">My settings</button><button class="btn sm" data-edtab="admin" aria-pressed="${adm}">Admin</button></div>` : "";
+  const tabBar = tabs ? `<div class="chips stabs seg" role="group" aria-label="Settings sections"><button class="btn sm" data-edtab="me" aria-pressed="${!adm}">My settings</button><button class="btn sm" data-edtab="admin" aria-pressed="${adm}">Admin</button></div>` : "";
   const loadFirst = `${none && member ? `<div class="card" style="margin-bottom:16px"><b>The JCAM isn't loaded yet.</b><p class="small" style="margin:6px 0 0">An admin needs to load it on this server.</p></div>` : none ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:16px"><b>Load the JCAM to get started.</b><p class="small" style="margin:6px 0 0">${SH ? "Download it straight from the union's website below, or choose a PDF you already have." : "Choose the JCAM PDF below."} It's read on this device in under a minute.</p></div>` : ""}`;
   w.innerHTML = adm ? `<h2>Settings</h2>${tabBar}
   <p class="mute small">Only admins see this tab. What you change here affects everyone on this server.</p>
@@ -2050,7 +2083,7 @@ function renderEd() {
   ${SH && SH.health.user ? `<div id="acctbox"></div>` : ""}
   ${tabs ? "" : loadFirst}
   <h3>Appearance</h3>
-  <div class="row" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk" style="padding:6px 14px;border:1px solid var(--line);border-radius:8px;align-items:center"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
+  <div class="row themes" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
   ${SH && SH.health.aiServices ? `<h3>Your AI</h3><div class="card" id="aibox">${aiSetHtml()}</div>` : ""}
   ${current}
   ${tabs ? `<p class="mute small">Load or switch editions on the <a href="#settings/admin">Admin tab</a>.</p>` : member && !ownEd ? `<p class="mute small">An admin keeps the edition up to date for everyone.</p>` : editions}
@@ -2162,13 +2195,13 @@ function renderMan() {
   const w = $("#mwrap"); if (!w) return;
   const canAdmin = S.canEdit !== false, shared = !!(S.db && S.assets), where = SH ? (SH.health.flavor === "desktop" ? "this computer" : "this server") : "this device";
   w.innerHTML = `<h2>USPS handbooks &amp; manuals</h2>
-    <p class="mute" style="max-width:68ch">Read, search and cite the ELM, M-39 and M-41 next to the JCAM. Once a manual is loaded, references such as “ELM 513.361” or “M-39 Section 242” in the JCAM open the right section, and search covers it too. ${SH ? `Each one is downloaded from the copy posted on From A to Arbitration and read on ${where}.` : `Download each PDF with the link under it, then choose the file: it's read on ${where}.`} The app itself doesn't include copies.</p>
+    <p class="lede">Read, search and cite the ELM, M-39 and M-41 next to the JCAM. Once a manual is loaded, references such as “ELM 513.361” or “M-39 Section 242” in the JCAM open the right section, and search covers it too. ${SH ? `Each one is downloaded from the copy posted on From A to Arbitration and read on ${where}.` : `Download each PDF with the link under it, then choose the file: it's read on ${where}.`} The app itself doesn't include copies.</p>
     ${manNote ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:14px">${esc(manNote)}</div>` : ""}
     ${MANUALS.map(m => {
       const M = MAN[m.key], busy = manBusy[m.key];
       const info = M ? `${M.ed.edition ? esc(M.ed.edition) + " · " : ""}${M.ed.pages.length} pages · ${M.secs} sections · added ${esc(M.ed.built || "")} · ${M.rec.where === "device" ? "this device only" : shared ? "shared" : ""}` : "Not loaded";
       return `<div class="card" style="margin-bottom:12px" data-mk="${m.key}">
-        <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b>${esc(m.short)}</b> — ${esc(m.title)}<div class="small mute">${info}</div></div>
+        <div class="row" style="justify-content:space-between;align-items:flex-start"><div><b>${esc(m.short)}</b> · ${esc(m.title)}<div class="small mute">${info}</div></div>
         <div class="row">${M ? `<a class="btn sm pri" href="#m/${m.key}/">Read</a>` : ""}${canAdmin && !busy ? `${SH ? `<button class="btn sm${M ? "" : " pri"}" data-ma="fetch">${M ? "Download again" : "Download and read"}</button>` : ""}<label class="btn sm">Choose PDF…<input type="file" data-ma="file" accept="application/pdf" hidden></label>${M ? `<button class="btn sm" data-ma="del">Remove</button>` : ""}` : ""}</div></div>
         <div class="prog" style="margin-top:10px${busy ? "" : ";display:none"}"><i></i></div><p class="small mute" data-msg style="margin:6px 0 0">${busy ? "Working…" : `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">Source PDF</a> on fromatoarbitration.com`}</p></div>`;
     }).join("")}
@@ -2305,7 +2338,7 @@ async function renderRes() {
   const d = RES.data;
   const counts = d ? Object.fromEntries(d.collections.map(c => [c.id, (c.items || []).length])) : {};
   w.innerHTML = `<h2>Steward resources</h2>
-    <p class="small mute" style="max-width:66ch">NALC's <a href="https://nalc.org/workplace-issues/resources/materials-reference-system" target="_blank" rel="noopener noreferrer">Materials Reference System</a> (every M-document with its summary, and the MRS index by topic), plus handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by <a href="https://fromatoarbitration.com/" target="_blank" rel="noopener noreferrer">From A to Arbitration</a>. This is a list of links: files open on the site that hosts them, which owns them. Check anything you cite against the official source.${d ? ` Index updated ${esc(new Date(d.fetched).toLocaleDateString())}.` : ""}${SH ? ` <button class="btn sm" data-r="refresh">Refresh</button>` : ""}</p>
+    <p class="lede small">NALC's <a href="https://nalc.org/workplace-issues/resources/materials-reference-system" target="_blank" rel="noopener noreferrer">Materials Reference System</a> (every M-document with its summary, and the MRS index by topic), plus handbooks, file-building material, grievance starters, arbitration citations and LMOUs collected by <a href="https://fromatoarbitration.com/" target="_blank" rel="noopener noreferrer">From A to Arbitration</a>. This is a list of links: files open on the site that hosts them, which owns them. Check anything you cite against the official source.${d ? ` Index updated ${esc(new Date(d.fetched).toLocaleDateString())}.` : ""}${SH ? ` <button class="btn sm" data-r="refresh">Refresh</button>` : ""}</p>
     ${RES.err ? `<div class="empty">${esc(RES.err)}</div>` : ""}
     ${d ? `<div class="chips" role="group" aria-label="Collection"><button class="btn sm" data-rc="" aria-pressed="${!RES.coll}">All ${RES.all.length}</button>${newCount() ? `<button class="btn sm" data-rc="new" aria-pressed="${RES.coll === "new"}">New ${newCount()}</button>` : ""}${d.collections.map(c => `<button class="btn sm" data-rc="${esc(c.id)}" aria-pressed="${RES.coll === c.id}">${esc(c.title)} ${counts[c.id]}${c.stale ? " (cached)" : ""}</button>`).join("")}</div>
     <input type="search" id="rq" value="${esc(RES.q)}" placeholder="Filter: steward time, Article 17, M-01664, Tucson…" aria-label="Filter resources" style="width:100%">
@@ -2460,10 +2493,11 @@ async function showUpdateNotice() {
 // ---------- router ----------
 let view = "";
 function setView(v) {
-  if (v !== view) track("view:" + v);
-  view = v;
+  if (v !== view) { track("view:" + v); window.scrollTo(0, 0); }
+  view = v; document.body.dataset.view = v;
   $$(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
   $$("#tabs a").forEach(a => { if (a.dataset.v === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const at = $(`#tabs a[data-v="${v}"]`); $("#moreBtn").classList.toggle("here", !!at && at.classList.contains("extra")); document.title = (at ? at.textContent.trim() : v === "search" ? "Search" : "") + " · Steward Helper";
 }
 function goBlock(ci, el) {
   if (curCh !== ci || hlTerms) renderChapter(ci);
@@ -2548,8 +2582,15 @@ function renderHelp(id) {
   $("#hwrap").innerHTML = `<div class="guide">
     <nav class="gnav" aria-label="Help topics">${T.map(x => `<a href="#help/${x.id}"${x === t ? ' aria-current="page"' : ""}>${esc(x.title)}</a>`).join("")}</nav>
     <article class="gbody"><p class="mute small" style="margin:0 0 4px">Help</p><h2>${esc(t.title)}</h2>${t.html}</article></div>`;
+  const nav = $("#hwrap .gnav"), cur = $('#hwrap .gnav [aria-current]'); nav.scrollLeft = cur.offsetLeft - nav.offsetLeft - 16; // on phones the topics are one scrolling row
   window.scrollTo(0, 0);
 }
+$("#hwrap").addEventListener("click", e => {
+  const b = e.target.closest(".shot button"); if (!b) return;
+  const im = [...b.querySelectorAll("img")].find(i => i.offsetParent) || b.querySelector("img"), d = document.createElement("dialog");
+  d.className = "zoom"; d.setAttribute("aria-label", im.alt); d.innerHTML = `<img src="${esc(im.getAttribute("src"))}" alt="${esc(im.alt)}"><button class="btn">Close</button>`;
+  d.addEventListener("click", () => d.close()); d.addEventListener("close", () => d.remove()); document.body.append(d); d.showModal();
+});
 
 // ---- Contact us ----
 // On a Docker server with email set up, the message is sent from inside the app (replies go to the sender's

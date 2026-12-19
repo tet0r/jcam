@@ -21,7 +21,7 @@ export function guideTopics(c) {
       <tr><th>Forms</th><td>PS forms, information requests and other paperwork you use often.</td></tr>
       <tr><th>Manuals</th><td>The ELM, M-39 and M-41, readable and searchable next to the JCAM.</td></tr>
       <tr><th>Resources</th><td>An index of steward material from From A to Arbitration.</td></tr>
-      <tr><th>Settings</th><td>${c.accounts ? "Your account, appearance, editions and your own data." : "Appearance, editions and backups."}</td></tr>
+      <tr><th>Settings</th><td>${c.accounts ? "Your account, appearance, your AI and your own data." : "Appearance, editions and backups."}</td></tr>
       <tr><th>Help</th><td>This guide. Come back any time.</td></tr>
     </table>
     <p>The search box at the top searches everything at once.</p>
@@ -174,7 +174,7 @@ export function guideTopics(c) {
   add("settings", "Settings and backups", `
     <ul>
       <li><b>Appearance</b>: light, dark, or follow your device.</li>
-      <li><b>JCAM edition</b>: which edition you read, and newer ones when they come out.</li>
+      <li><b>JCAM edition</b>: ${c.accounts ? "which edition you're reading. It's kept up to date for everyone." : "which edition you read, and newer ones when they come out."}</li>
       <li><b>Your AI</b> (optional): connect Claude, ChatGPT or Gemini with your own API key, to use Enhanced Search and draft grievances here. ${c.accounts ? "The key works only for your account." : ""}</li>
       ${c.accounts ? `<li><b>Download my data</b>: saves your grievances, saved passages and grievance settings to a file. <b>Import a file</b> brings them back. Files attached to grievances aren't in it: open and save any you need to keep.</li>` : `<li><b>Backup</b>: download a full backup, restore one from a file, or take a snapshot now. Snapshots of the text are also taken automatically every day.</li>`}
       ${c.desktop ? `<li>Everything is stored on this computer. The portable version keeps its data in a folder next to the program, so it can live on a USB stick.</li>` : ""}

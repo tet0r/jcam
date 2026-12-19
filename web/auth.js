@@ -86,22 +86,23 @@ export function authGate(health) {
 }
 
 // ---------- Settings: your account, users, email and signups ----------
-export function renderAccount(box, health, toast) {
+// part "me" is everyone's own account; "admin" is the Admin tab (the server refuses these calls from anyone else).
+export function renderAccount(box, health, toast, part = "me") {
   const me = health.user, admin = me.role === "admin";
-  box.innerHTML = `<h3>Your account</h3>
+  if (part === "admin" && !admin) return;
+  box.innerHTML = part === "me" ? `<h3>Your account</h3>
   <div class="card"><p class="small" style="margin-top:0">Signed in as <b>${esc(me.email)}</b>${admin ? " · admin" : ""}.</p>
     <form class="form" data-f="profile" style="margin-bottom:12px">${field("Name", "name", "text", `value="${esc(me.name)}" autocomplete="name"`)}<div style="align-self:end"><button class="btn">Save name</button></div></form>
     <details><summary class="small">Change password</summary><form class="form" data-f="password" style="margin-top:10px">${field("Current password", "current", "password", 'autocomplete="current-password" required')}${field("New password", "password", "password", 'autocomplete="new-password" required minlength="10"')}${field("New password again", "password2", "password", 'autocomplete="new-password" required')}<div style="align-self:end"><button class="btn">Change password</button></div></form><p class="small mute">Changing it signs you out on your other devices.</p></details>
-    <div class="row" style="margin-top:12px"><button class="btn" data-a="signout">Sign out</button></div></div>
-  ${admin ? `<h3>Users</h3><div class="card"><div id="ulist" class="small mute">Loading…</div>
+    <div class="row" style="margin-top:12px"><button class="btn" data-a="signout">Sign out</button></div></div>` : `<h3>Users</h3><div class="card"><div id="ulist" class="small mute">Loading…</div>
     <details style="margin-top:12px"><summary class="small">Add a user</summary><form class="form" data-f="adduser" style="margin-top:10px">${field("Email", "email", "email", "required")}${field("Name", "name")}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${field("Password", "password", "password", 'autocomplete="new-password" placeholder="Leave blank to email an invite"')}<div style="align-self:end"><button class="btn pri">Add user</button></div></form>
     <p class="small mute">Members can read everything and keep their own grievances and saved passages. Admins can also change shared content, settings and users. Leave the password blank to email them a link to choose their own (needs email set up below).</p></details></div>
+  <h3>Email and signups</h3><div class="card" id="mailcfg"><p class="small mute">Loading…</p></div>
+  <h3>Statistics</h3><div class="card" id="statbox"><p class="small mute">Loading…</p></div>
   ${health.encryption ? `<h3>Encryption</h3><div class="card"><p class="small" style="margin:0">Each person's grievances, saved passages, LMOUs, forms and uploaded files are encrypted on this server with their own key, and shared content with a shared key. No one can read someone else's data through the app, and their data stays locked in backup files.</p>
     <p class="small" style="margin:8px 0 0">${health.encryption === "env"
       ? "✓ The master key comes from <code>JCAM_SECRET_KEY</code>, kept apart from the data. Keep a copy of it somewhere safe: without it, no one's data can be opened."
-      : "<b>Tip:</b> the master key is in <code>secret.key</code> inside the data folder, so a copy of the whole folder includes it. Set <code>JCAM_SECRET_KEY</code> in the stack's environment (see the README) to keep it apart; the server switches over on its next start."}</p></div>` : ""}
-  <h3>Statistics</h3><div class="card" id="statbox"><p class="small mute">Loading…</p></div>
-  <h3>Email and signups</h3><div class="card" id="mailcfg"><p class="small mute">Loading…</p></div>` : ""}`;
+      : "<b>Tip:</b> the master key is in <code>secret.key</code> inside the data folder, so a copy of the whole folder includes it. Set <code>JCAM_SECRET_KEY</code> in the stack's environment (see the README) to keep it apart; the server switches over on its next start."}</p></div>` : ""}`;
 
   const users = async () => {
     const el = box.querySelector("#ulist"); if (!el) return;
@@ -141,7 +142,7 @@ export function renderAccount(box, health, toast) {
     const days = +(el.dataset.days || 30);
     try { renderStats(el, await call("api/admin/stats?days=" + days, null, "GET"), days); } catch (err) { el.textContent = err.message; }
   };
-  users(); mailcfg(); statsView();
+  if (part === "admin") { users(); mailcfg(); statsView(); }
 
   box.onclick = async e => {
     const b = e.target.closest("button"); if (!b) return;

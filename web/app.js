@@ -2017,30 +2017,47 @@ async function saveAi(body) {
   } catch (err) { msg.style.color = "var(--red)"; msg.textContent = err.message || "Couldn't save that. Try again."; btns.forEach(b => b.disabled = false); }
 }
 function themeNow() { try { return localStorage.getItem(THEME_KEY) || "system"; } catch (e) { return "system"; } }
+// With accounts, admins get a second tab in Settings (#settings/admin) for everything that affects the whole
+// server. Members never see it. Without accounts one person runs everything, so it's all on one page.
+const isAdminUser = () => !!(SH && SH.health.accounts && SH.health.user && SH.health.user.role === "admin");
+const edHash = () => isAdminUser() ? "settings/admin" : "settings"; // where the JCAM edition is loaded
+let edTab = "me";
 function renderEd() {
-  const w = $("#edwrap"), canAdmin = S.canEdit !== false;
+  const w = $("#edwrap"), canAdmin = S.canEdit !== false, tabs = isAdminUser(), adm = tabs && edTab === "admin";
+  const member = !tabs && !!(SH && SH.health.accounts && SH.health.user), ownEd = member && LS.get("jcam.edition", null); // ownEd: this device uses an edition of its own, so the list is the way back
   const arts = ED.chapters.filter(c => c.kind === "article").length;
   const th = themeNow(), none = !ED.chapters.length;
-  w.innerHTML = `<h2>Settings</h2>
-  ${SH && SH.health.user ? `<div id="acctbox"></div>` : ""}
-  ${none ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:16px"><b>Load the JCAM to get started.</b><p class="small" style="margin:6px 0 0">${SH ? "Download it straight from the union's website below, or choose a PDF you already have." : "Choose the JCAM PDF below."} It's read on this device in under a minute.</p></div>` : ""}
-  <h3>Appearance</h3>
-  <div class="row" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk" style="padding:6px 14px;border:1px solid var(--line);border-radius:8px;align-items:center"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
-  ${SH && SH.health.aiServices ? `<h3>Your AI</h3><div class="card" id="aibox">${aiSetHtml()}</div>` : ""}
-  <h3>JCAM edition</h3>
-  ${none ? "" : `<div class="card"><b>${esc(ED.title)}</b> <span class="mute small">in use${EDKEY === "builtin" ? " · built in" : ""}</span><p class="small mute" style="margin:6px 0 0">${ED.pages.length} pages · ${arts} articles${ED.built ? " · built " + esc(ED.built) : ""}</p></div>`}
-  <h3>When a new JCAM comes out</h3>
+  const current = `<h3>JCAM edition</h3>
+  ${none ? "" : `<div class="card"><b>${esc(ED.title)}</b> <span class="mute small">in use${EDKEY === "builtin" ? " · built in" : ""}</span><p class="small mute" style="margin:6px 0 0">${ED.pages.length} pages · ${arts} articles${ED.built ? " · built " + esc(ED.built) : ""}</p></div>`}`;
+  const editions = `<h3>When a new JCAM comes out</h3>
   <ol class="small" style="max-width:62ch;padding-left:20px"><li>${SH ? "Paste the link to the new PDF on nalc.org below, or download it and choose the file." : "Download the new JCAM PDF from the union's website."}</li><li>It is read on your device, usually in under a minute.</li><li>Look over the list of what changed, then switch to it${S.db && S.assets ? " for everyone who uses this page" : ""}.</li></ol>
   <p class="small mute" style="max-width:62ch">Saved passages and grievance citations keep the edition they came from, so older grievances still quote the text that applied at the time.</p>
   ${canAdmin ? `<div class="card">${SH ? `<div class="row" style="margin-bottom:10px"><input type="text" id="edurl" value="${esc(pendingPdfUrl || OFFICIAL_PDF)}" aria-label="JCAM PDF link" style="flex:1;min-width:240px"><button class="btn pri" data-a="fetchpdf">Download and read</button></div><p class="small mute" style="margin:0 0 8px">or choose a file:</p>` : ""}<input type="file" id="edfile" accept="application/pdf"><div class="prog" style="margin-top:10px"><i id="edbar"></i></div><p class="small mute" id="edmsg"></p><div id="edres"></div></div>` : `<p class="mute small">${SH && SH.health.accounts ? "Only an admin can add editions." : "Only editors of this page can add editions."}</p>`}
   <h3>Available editions</h3><div class="list">
     ${S.builtinOk ? `<div class="gitem"><b>Built-in edition</b><button class="btn sm" data-use="builtin" ${EDKEY === "builtin" ? "disabled" : ""}>Use</button></div>` : ""}
     ${edList.map(x => `<div class="gitem"><b>${esc(x.title)}</b><span class="row">${canAdmin ? `<button class="btn sm" data-use="${esc(x.id)}" ${EDKEY === x.id ? "disabled" : ""}>Use</button><button class="btn sm" data-edel="${esc(x.id)}">Remove</button>` : ""}</span><span class="mute small">${esc(x.built || "")} · ${x.where === "device" ? "this device only" : "shared"}</span></div>`).join("")}
-  </div>
-  <h3>Backup</h3>${backupHtml()}
-  ${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">Steward Helper ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
-  if (SH && SH.health.user) import("./auth.js").then(m => { const b = $("#acctbox"); if (b) m.renderAccount(b, SH.health, toast); });
-  if (SH) { loadSnapshots(); if (SH.health.updateCheck) getUpdates().then(u => { const m = $("#updmsg"); if (m) m.innerHTML = updText(u); }); }
+  </div>`;
+  const updates = `${SH ? `<h3>Updates</h3><div class="card"><p class="small" style="margin:0">Steward Helper ${esc(SH.health.version || "")}. <span id="updmsg">${SH.health.updateCheck ? "Checking for updates…" : "Update checks are turned off on this server."}</span></p></div>` : ""}`;
+  const tabBar = tabs ? `<div class="chips stabs" role="group" aria-label="Settings sections"><button class="btn sm" data-edtab="me" aria-pressed="${!adm}">My settings</button><button class="btn sm" data-edtab="admin" aria-pressed="${adm}">Admin</button></div>` : "";
+  const loadFirst = `${none && member ? `<div class="card" style="margin-bottom:16px"><b>The JCAM isn't loaded yet.</b><p class="small" style="margin:6px 0 0">An admin needs to load it on this server.</p></div>` : none ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:16px"><b>Load the JCAM to get started.</b><p class="small" style="margin:6px 0 0">${SH ? "Download it straight from the union's website below, or choose a PDF you already have." : "Choose the JCAM PDF below."} It's read on this device in under a minute.</p></div>` : ""}`;
+  w.innerHTML = adm ? `<h2>Settings</h2>${tabBar}
+  <p class="mute small">Only admins see this tab. What you change here affects everyone on this server.</p>
+  ${none ? loadFirst + editions : ""}
+  <div id="acctbox"></div>
+  ${none ? "" : current + editions}
+  <h3>Server backup</h3>${backupHtml()}
+  ${updates}` : `<h2>Settings</h2>${tabBar}
+  ${SH && SH.health.user ? `<div id="acctbox"></div>` : ""}
+  ${tabs ? "" : loadFirst}
+  <h3>Appearance</h3>
+  <div class="row" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk" style="padding:6px 14px;border:1px solid var(--line);border-radius:8px;align-items:center"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
+  ${SH && SH.health.aiServices ? `<h3>Your AI</h3><div class="card" id="aibox">${aiSetHtml()}</div>` : ""}
+  ${current}
+  ${tabs ? `<p class="mute small">Load or switch editions on the <a href="#settings/admin">Admin tab</a>.</p>` : member && !ownEd ? `<p class="mute small">An admin keeps the edition up to date for everyone.</p>` : editions}
+  <h3>${tabs || member ? "Your data" : "Backup"}</h3>${backupHtml(tabs)}
+  ${tabs ? "" : member ? `<p class="mute small">Steward Helper ${esc(SH.health.version || "")}</p>` : updates}`;
+  if (SH && SH.health.user) import("./auth.js").then(m => { const b = $("#acctbox"); if (b) m.renderAccount(b, SH.health, toast, adm ? "admin" : "me"); });
+  if (SH) { loadSnapshots(); if (SH.health.updateCheck && $("#updmsg")) getUpdates().then(u => { const m = $("#updmsg"); if (m) m.innerHTML = updText(u); }); }
 }
 async function importPdf(file, source = "") {
   const bar = $("#edbar"), msg = $("#edmsg"), res = $("#edres");
@@ -2079,6 +2096,7 @@ $("#v-ed").addEventListener("click", async e => {
     } catch (err) { $("#edmsg").textContent = "Couldn't download: " + (err.message || err); }
     b.disabled = false; return;
   }
+  if (b.dataset.edtab) { location.hash = b.dataset.edtab === "admin" ? "settings/admin" : "settings"; return; }
   if (b.dataset.aip) { aiPick = b.dataset.aip; $("#aibox").innerHTML = aiSetHtml(); $(`[data-aip="${aiPick}"]`).focus(); return; }
   if (b.dataset.a === "airemove") { saveAi({ provider: $('#aibox [data-aip][aria-pressed="true"]').dataset.aip, remove: true }); return; }
   if (b.dataset.imp && edImport) {
@@ -2323,8 +2341,8 @@ $("#v-res").addEventListener("click", async e => {
 $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-rq]"); if (a) { RES.q = a.dataset.rq; RES.coll = a.dataset.rqc || ""; } });
 
 // ---------- backup ----------
-function backupHtml() {
-  if (SH && S.canEdit !== false) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. API keys are never included. Keep backups somewhere safe: they contain grievance details.</p>
+function backupHtml(own) { // own: just this person's data
+  if (!own && SH && S.canEdit !== false) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. API keys are never included. Keep backups somewhere safe: they contain grievance details.</p>
     <div class="row"><button class="btn pri" data-a="bkdown">Download a full backup</button><label class="btn">Restore from a file…<input type="file" id="bkfile" accept=".json,application/json" hidden></label></div>
     <p class="small mute" style="margin:14px 0 6px">Snapshots of your text (not uploaded files) are taken automatically each day and before every restore; the newest 30 are kept.</p>
     <div id="bksnaps" class="small mute">Loading…</div>
@@ -2428,7 +2446,7 @@ async function showUpdateNotice() {
   const dismissed = LS.get("jcam.dismissed", []);
   const items = [];
   if (u.app && u.app.newer && !dismissed.includes("app-" + u.app.latest)) items.push({ key: "app-" + u.app.latest, html: `Steward Helper ${esc(u.app.latest)} is out. ${howToUpdate(u)}` });
-  if (u.jcam && safeLink(u.jcam.url) && !dismissed.includes("jcam-" + u.jcam.year)) items.push({ key: "jcam-" + u.jcam.year, html: `A ${esc(u.jcam.year)} JCAM appears to be on nalc.org. <a href="#settings" data-jcam="${esc(u.jcam.url)}">Load it in Settings</a>` });
+  if (u.jcam && safeLink(u.jcam.url) && !dismissed.includes("jcam-" + u.jcam.year)) items.push({ key: "jcam-" + u.jcam.year, html: `A ${esc(u.jcam.year)} JCAM appears to be on nalc.org. <a href="#${edHash()}" data-jcam="${esc(u.jcam.url)}">Load it in Settings</a>` });
   for (const it of items) {
     const n = document.createElement("div"); n.className = "notice"; n.setAttribute("role", "status");
     n.innerHTML = `<span>${it.html}</span><span class="sp"></span><button class="btn sm">Dismiss</button>`;
@@ -2477,7 +2495,10 @@ function route() {
     return;
   }
   if (h === "help" || h.startsWith("help/")) { setView("help"); renderHelp(h.slice(5)); return; }
-  if (h === "settings" || h === "editions") { setView("ed"); renderEd(); return; }
+  if (h === "settings" || h === "editions" || h === "settings/admin") {
+    const was = edTab, shown = view === "ed"; edTab = h !== "settings" && isAdminUser() ? "admin" : "me";
+    setView("ed"); renderEd(); if (shown && was !== edTab) window.scrollTo(0, 0); return;
+  }
   if (h === "resources") { setView("res"); renderRes(); return; }
   if (h === "manuals") { setView("man"); renderMan(); return; }
   if (h.startsWith("m/")) {
@@ -2492,7 +2513,7 @@ function route() {
     switchBook(key); setView("read"); routeIn(MAN[key], a); return;
   }
   if (h === "read" && BOOK !== "jcam" && MAN[BOOK]) { setView("read"); routeIn(MAN[BOOK], ""); return; }
-  if (!ED.chapters.length) { if (location.hash !== "#settings") location.hash = "settings"; else { setView("ed"); renderEd(); } return; }
+  if (!ED.chapters.length) { location.hash = edHash(); return; } // (Settings itself was handled above)
   switchBook("jcam");
   setView("read");
   const fromSearch = hlTerms;
@@ -2506,7 +2527,7 @@ function route() {
   renderChapter(IX.chById.get(last) ?? IX.chById.get("a1") ?? 0);
 }
 window.addEventListener("hashchange", () => { route(); });
-$("#edBadge").addEventListener("click", () => { location.hash = "settings"; });
+$("#edBadge").addEventListener("click", () => { location.hash = edHash(); });
 // ---- Help: the guide (guide.js) ----
 // Opens by itself the first time someone signs in (with accounts, remembered on their account, so it
 // shows once per person rather than once per device); otherwise the first time the app opens here.

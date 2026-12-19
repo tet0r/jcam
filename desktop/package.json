@@ -1,7 +1,7 @@
 {
   "name": "jcam-reader-desktop",
   "productName": "Steward Helper",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Steward Helper — desktop app",
   "main": "main.cjs",
   "private": true,

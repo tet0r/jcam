@@ -1,5 +1,5 @@
 // Steward Helper self-hosted server: static web app + small document store, file store,
-// backups, update checks and a Claude proxy. No framework; used by the Docker image and the desktop app.
+// backups, update checks and a proxy to the AI service each person connects. No framework; used by the Docker image and the desktop app.
 import http from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream";
 import { createRequire } from "node:module";
-import Anthropic from "@anthropic-ai/sdk";
+import { openAi, PROVIDERS, isProvider, okKey, okModel } from "./ai.js";
 import { COLLECTIONS, SOURCE, MRS, parseCollection, parseMrsIndex, mrsDocItems } from "./resources.js";
 import zlib from "node:zlib";
 import { readDocx, pickTitle, titleKey, titleMatch } from "./docx.js";
@@ -26,7 +26,7 @@ const REPO = "tet0r/jcam";
 const JCAM_PDF = y => `https://assets.cms.nalc.org/workplace-issues/body/${y}-JCAM.pdf`;
 
 const MB = 1024 * 1024;
-const LIMITS = { json: 2 * MB, doc: 512 * 1024, docx: 25 * MB, upload: 64 * MB, claude: 30 * MB, restore: 512 * MB, pdf: 200 * MB };
+const LIMITS = { json: 2 * MB, doc: 512 * 1024, docx: 25 * MB, upload: 64 * MB, ai: 30 * MB, restore: 512 * MB, pdf: 200 * MB };
 
 // Uploads are served back with these types only; anything else is served as a download.
 const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -50,6 +50,7 @@ const BASE_HEADERS = {
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const sha = x => crypto.createHash("sha256").update(String(x)).digest();
+const isObj = d => !!d && typeof d === "object" && !Array.isArray(d);
 const safeEqual = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
 const cmpVer = (a, b) => { const p = v => String(v).split(/[.-]/).slice(0, 3).map(n => parseInt(n, 10) || 0); const x = p(a), y = p(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
 
@@ -61,11 +62,12 @@ export async function startServer({
   startersDir = process.env.JCAM_STARTERS || path.join(HERE, "..", "starters"), // .docx starters added on first start
   formsDir = process.env.JCAM_FORMS || path.join(HERE, "..", "forms"), // PS forms (PDF) added to Forms on first start
   password = process.env.JCAM_PASSWORD || "",
-  model = process.env.JCAM_MODEL || "claude-opus-5-5",
+  model = process.env.JCAM_MODEL || "", // the Claude model used unless a person chooses another
   allowedHosts = (process.env.JCAM_ALLOWED_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
   updateCheck = !/^(off|false|0|no)$/i.test(process.env.JCAM_UPDATE_CHECK || ""),
   resources = !/^(off|false|0|no)$/i.test(process.env.JCAM_RESOURCES || ""),
   meaning = !/^(off|false|0|no)$/i.test(process.env.JCAM_MEANING || ""), // meaning search for the Research box (a small model run here)
+  aiUrls = { ...(process.env.OPENAI_BASE_URL ? { openai: process.env.OPENAI_BASE_URL } : {}), ...(process.env.GEMINI_BASE_URL ? { google: process.env.GEMINI_BASE_URL } : {}) }, // for a gateway or for testing
   token = "",          // desktop app: per-launch secret, required as a cookie on every request
   flavor = process.env.JCAM_FLAVOR || "docker", // docker | desktop | source: how updates are installed
   accounts = !/^(off|false|0|no)$/i.test(process.env.JCAM_ACCOUNTS || ""), // user accounts (never in the desktop app, which has one user)
@@ -83,14 +85,15 @@ export async function startServer({
   const sealDocs = d => vault ? vault.sealAll(d) : d;   // as stored on disk
   const openDocs = d => vault ? vault.openAll(d) : d;   // as used in memory
 
-  // ---- settings (API key kept server-side; never sent to the browser or put in backups) ----
-  // On the server the API key and the SMTP password are stored encrypted.
+  // ---- settings (API keys kept server-side; never sent to the browser or put in backups) ----
+  // On the server each person's API keys are locked with their own key, and the SMTP password with the shared one.
   const settingsFile = path.join(dataDir, "settings.json");
   let settings = {};
   try { settings = JSON.parse(await fsp.readFile(settingsFile, "utf8")); } catch { }
   const SECRET = { apiKey: "settings:apiKey", smtp: "settings:smtpPass" };
   let plainSecrets = false;
   if (vault) {
+    if (isObj(settings.ai)) for (const [id, v] of Object.entries(settings.ai)) if (typeof v === "string") { let o = null; try { o = JSON.parse(vault.openText(id, "settings:ai:" + id, v)); } catch { } if (isObj(o)) settings.ai[id] = o; else delete settings.ai[id]; }
     if (typeof settings.apiKey === "string") { plainSecrets ||= !settings.apiKey.startsWith("enc:"); settings.apiKey = vault.openText(undefined, SECRET.apiKey, settings.apiKey) || undefined; }
     if (settings.smtp && typeof settings.smtp.pass === "string" && settings.smtp.pass) { plainSecrets ||= !settings.smtp.pass.startsWith("enc:"); settings.smtp.pass = vault.openText(undefined, SECRET.smtp, settings.smtp.pass); }
   }
@@ -99,21 +102,32 @@ export async function startServer({
     if (vault) {
       out = { ...settings };
       if (out.apiKey) out.apiKey = vault.sealText(undefined, SECRET.apiKey, out.apiKey);
+      if (out.ai) out.ai = Object.fromEntries(Object.entries(out.ai).map(([id, o]) => [id, vault.sealText(id, "settings:ai:" + id, JSON.stringify(o))]));
       if (out.smtp && out.smtp.pass) out.smtp = { ...out.smtp, pass: vault.sealText(undefined, SECRET.smtp, out.smtp.pass) };
     }
     await writeAtomic(settingsFile, JSON.stringify(out, null, 1));
   };
   if (plainSecrets) await saveSettings(); // stored before 1.5.2: encrypt them now
-  let anthropic = null;
-  // Credentials: a key saved in Settings, or whatever the SDK finds itself
-  // (ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN, an `ant auth login` profile, workload identity).
-  const envCreds = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE || process.env.ANTHROPIC_FEDERATION_RULE_ID
+  // ---- AI: each person connects their own service with their own key (see ai.js) ----
+  // settings.ai[<person>] = { use, keys: { anthropic, openai, google }, models: { … } }
+  if (!isObj(settings.ai)) settings.ai = {};
+  const ai = openAi({ urls: aiUrls, log });
+  // Only where one person uses the app (the desktop app, or a server without accounts) does Claude also work with
+  // the credentials in the environment: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN, an `ant auth login` profile, workload identity.
+  const envCreds = () => !acct && !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE || process.env.ANTHROPIC_FEDERATION_RULE_ID
     || fs.existsSync(path.join(os.homedir(), ".config", "anthropic")));
-  const makeClient = () => {
-    try { anthropic = settings.apiKey ? new Anthropic({ apiKey: settings.apiKey }) : envCreds() ? new Anthropic() : null; }
-    catch { anthropic = null; }
+  const aiOwner = me => me ? me.id : "local";
+  const aiModel = (a, p) => (a && isObj(a.models) && a.models[p]) || (p === "anthropic" && model) || PROVIDERS[p].model;
+  const aiFor = me => { // the service this person uses, or null
+    const id = aiOwner(me), a = Object.hasOwn(settings.ai, id) ? settings.ai[id] : null, p = a && isProvider(a.use) ? a.use : "anthropic", key = a && isObj(a.keys) ? a.keys[p] : "";
+    if (!key && !(p === "anthropic" && envCreds())) return null;
+    return { provider: p, key: key || "", model: aiModel(a, p) };
   };
-  makeClient();
+  const aiStatus = me => { // what the page may know: never a key
+    const id = aiOwner(me), a = Object.hasOwn(settings.ai, id) ? settings.ai[id] : null, on = aiFor(me);
+    return { ai: !!on, ...(on ? { aiUse: { provider: on.provider, name: PROVIDERS[on.provider].name, company: PROVIDERS[on.provider].company, model: on.model, env: !on.key } } : {}),
+      aiServices: Object.entries(PROVIDERS).map(([id, x]) => ({ id, name: x.name, company: x.company, models: x.models, standard: aiModel(null, id), model: (a && isObj(a.models) && a.models[id]) || "", saved: !!(a && isObj(a.keys) && a.keys[id]) })) };
+  };
 
   // ---- document store: one JSON file, paths like "lmous/abc" or "data/users/local/lists/griev/x" ----
   const dbFile = path.join(dataDir, "db.json");
@@ -126,7 +140,6 @@ export async function startServer({
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => writeDb().catch(e => log("save failed", e.message)), 150); };
   const SEG = /^[A-Za-z0-9_\-.~:@+]{1,128}$/;
   const validPath = (p, even) => { if (typeof p !== "string" || p.length > 1024) return false; const s = p.split("/"); return s.length <= 16 && s.every(x => SEG.test(x) && x !== "." && x !== "..") && (s.length % 2 === 0) === even; };
-  const isObj = d => !!d && typeof d === "object" && !Array.isArray(d);
   const clients = new Map(); // SSE listeners → the account each belongs to
   // A person's own data (data/users/<id>/…) is announced only to that person.
   const changed = p => { const s = p.split("/"), owner = s[0] === "data" && s[1] === "users" ? s[2] : null; for (const [res, uid] of clients) if (!owner || !acct || uid === owner) res.write(`data: ${JSON.stringify({ path: p })}\n\n`); };
@@ -138,9 +151,20 @@ export async function startServer({
       const pre = `data/users/${id}/`; for (const k of Object.keys(docs)) if (k.startsWith(pre)) delete docs[k]; persist();
       for (const f of await fsp.readdir(blobDir)) if (f.endsWith(".json")) { const m = await blobMeta(f.slice(0, -5)); if (m && m.owner === id) await dropBlob(f.slice(0, -5)); }
       if (stats) stats.forget(id);
+      if (Object.hasOwn(settings.ai, id)) { delete settings.ai[id]; await saveSettings(); } // and their API keys
       if (vault) vault.forget(id); // copies of their data in older backups can't be opened any more
     },
   }) : null;
+  // Before 1.10 one key, saved by the admin, served everyone. It becomes the first admin's own.
+  if (settings.apiKey) {
+    if (!acct || acct.needSetup() || acct.list()[1].some(u => u.id === "local")) {
+      const a = settings.ai.local ||= { use: "anthropic", keys: {}, models: {} };
+      if (!a.keys.anthropic) a.keys.anthropic = settings.apiKey;
+      if (acct) log("The server-wide Anthropic API key is now the first admin's own. Everyone else adds their own key in Settings.");
+    }
+    delete settings.apiKey; await saveSettings();
+  }
+  if (acct && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)) log("ANTHROPIC_API_KEY is not used on a server with accounts: each person adds their own key in Settings.");
   // Usage counts for the admin's Statistics section (accounts only; see stats.js).
   const stats = acct ? await (await import("./stats.js")).openStats({ dataDir, log }) : null;
   // Email reminders before grievance deadlines, for those who turn them on (accounts and email only; see reminders.js)
@@ -466,7 +490,8 @@ export async function startServer({
     return take;
   };
   const authFail = limiter(20, 15 * 60 * 1000);   // wrong passwords per address
-  const claudeRate = limiter(120, 10 * 60 * 1000); // Claude calls per address
+  const aiRate = limiter(120, 10 * 60 * 1000);     // AI requests per account or address
+  const aiKeyRate = limiter(30, 10 * 60 * 1000);   // API key changes per account or address
   const ipOf = req => req.socket.remoteAddress || "?";
   const authRate = limiter(30, 15 * 60 * 1000);   // sign-in, signup and reset attempts per address
   const emailFail = limiter(10, 15 * 60 * 1000);  // wrong passwords per account
@@ -501,7 +526,7 @@ export async function startServer({
   const hostOk = req => allowedHosts.length ? allowedHosts.includes(String(req.headers.host || "").toLowerCase()) : (password || token || acct ? true : localHost(req.headers.host));
   const isHttps = req => !!req.socket.encrypted || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase() === "https";
   const sessionCookie = (req, res, t) => res.setHeader("Set-Cookie", `jcam_s=${t || ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${t ? 30 * 86400 : 0}${isHttps(req) ? "; Secure" : ""}`);
-  const ADMIN_ONLY = /^\/api\/(settings|starters|backup|backups|restore|fetch-pdf|admin)(\/|$)/;
+  const ADMIN_ONLY = /^\/api\/(starters|backup|backups|restore|fetch-pdf|admin)(\/|$)/;
   // With accounts, a file a member uploads (their own LMOUs and forms) is theirs alone: it records its owner,
   // only they can open or delete it, and each member's files are capped in total.
   const USER_QUOTA = (+process.env.JCAM_USER_QUOTA_MB || 1024) * MB;
@@ -536,7 +561,7 @@ export async function startServer({
       const me = acct ? acct.userFor(sid) : null;
       const admin = !acct || (me && me.role === "admin");
       if (p === "/api/health") return send(res, 200, {
-        selfhost: true, ai: !!anthropic, model, keySaved: admin ? !!settings.apiKey : false, version: VERSION, flavor, updateCheck, resources,
+        selfhost: true, ...(acct && !me ? { ai: false } : aiStatus(me)), version: VERSION, flavor, updateCheck, resources,
         ...(acct ? { accounts: true, setup: acct.needSetup(), signups: acct.signupsOpen(), mail: acct.mailReady(), user: acct.pub(me) } : {}),
         ...(vault && admin && (!acct || me) ? { encryption: vault.usingEnv ? "env" : "file" } : {}),
       });
@@ -607,14 +632,35 @@ export async function startServer({
         return send(res, out[0], out[1]);
       }
 
-      if (p === "/api/settings" && req.method === "POST") {
-        const body = await readJson(req);
-        if (isObj(body) && typeof body.apiKey === "string") {
-          const k = body.apiKey.trim();
-          if (k.length > 400 || /[^\x21-\x7e]/.test(k)) return send(res, 400, { code: "invalid_argument", message: "That doesn't look like an API key." });
-          settings.apiKey = k || undefined; await saveSettings(); makeClient();
+      // A person's own AI service: { provider, key?, model?, remove? }. The key is checked, saved locked with their key, and never sent back.
+      if (p === "/api/ai" && req.method === "POST") {
+        if (!aiKeyRate(me ? "u:" + me.id : "ip:" + ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many changes. Wait a few minutes." });
+        const b = await readJson(req, 8192), id = aiOwner(me);
+        if (!isObj(b) || !isProvider(b.provider)) return send(res, 400, { code: "invalid_argument", message: "Choose an AI service." });
+        const pr = b.provider, was = Object.hasOwn(settings.ai, id) ? settings.ai[id] : {}, a = { use: was.use, keys: { ...was.keys }, models: { ...was.models } };
+        let note = "";
+        if (b.remove === true) {
+          delete a.keys[pr];
+          if (a.use === pr) a.use = Object.keys(a.keys).find(isProvider);
+        } else {
+          const key = typeof b.key === "string" ? b.key.trim() : "", m = typeof b.model === "string" ? b.model.trim() : "";
+          if (key && !okKey(key)) return send(res, 400, { code: "invalid_argument", message: "That doesn't look like an API key." });
+          if (m && !okModel(m)) return send(res, 400, { code: "invalid_argument", message: "That doesn't look like a model name." });
+          const use = key || a.keys[pr] || "";
+          if (!use && !(pr === "anthropic" && envCreds())) return send(res, 400, { code: "invalid_argument", message: "Paste your API key." });
+          if (m) a.models[pr] = m; else delete a.models[pr];
+          try { await ai.check(pr, use, aiModel(a, pr)); }
+          catch (e) {
+            if (["not_granted", "no_model"].includes(e.code)) return send(res, 400, { code: e.code, message: e.code === "no_model" ? e.message.replace(" in Settings", "") : `${PROVIDERS[pr].company} refused that API key. Check that you copied all of it.` });
+            note = `Saved, but ${PROVIDERS[pr].company} couldn't be reached to check it.`;
+          }
+          if (key) a.keys[pr] = key;
+          a.use = pr;
         }
-        return send(res, 200, { ai: !!anthropic, keySaved: !!settings.apiKey });
+        if (acct && !acct.userFor(sid)) return send(res, 401, { code: "signin", message: "Sign in first." }); // removed while the key was checked
+        if (Object.keys(a.keys).length || Object.keys(a.models).length) settings.ai[id] = a; else delete settings.ai[id];
+        await saveSettings();
+        return send(res, 200, { ...aiStatus(me), ...(note ? { note } : {}) });
       }
 
       // PS Form 8190 filled in from a grievance the page sends (nothing is kept)
@@ -841,36 +887,26 @@ export async function startServer({
         return res.end();
       }
 
-      // Claude proxy: the page runs the tool loop; the server adds credentials and model settings.
-      if (p === "/api/claude" && req.method === "POST") {
-        if (!anthropic) return send(res, 503, { code: "not_granted", message: "No Anthropic credentials configured." });
-        if (!claudeRate(me ? "u:" + me.id : ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many requests — wait a few minutes." });
+      // AI proxy: the page runs the tool loop; the server adds the person's own key and model.
+      if (p === "/api/ai/chat" && req.method === "POST") {
+        const use = aiFor(me);
+        if (!use) return send(res, 503, { code: "not_granted", message: "Add your own API key in Settings first." });
+        if (!aiRate(me ? "u:" + me.id : ipOf(req))) return send(res, 429, { code: "rate_limited", message: "Too many requests. Wait a few minutes." });
         if (stats && me) stats.hit(me.id, "ai");
-        const body = await readJson(req, LIMITS.claude);
+        const body = await readJson(req, LIMITS.ai);
         const messages = isObj(body) && body.messages;
         if (!Array.isArray(messages) || !messages.length || messages.length > 60 || messages.some(m => !isObj(m) || !["user", "assistant"].includes(m.role))) return send(res, 400, { code: "invalid_argument", message: "Bad messages." });
         const tools = Array.isArray(body.tools) ? body.tools : [];
         // Only the page's own function tools: no server tools (web search, code execution, MCP) can be switched on through this proxy.
         if (tools.length > 16 || tools.some(t => !isObj(t) || ("type" in t && t.type !== "custom") || typeof t.name !== "string" || !isObj(t.input_schema))) return send(res, 400, { code: "invalid_argument", message: "Only custom tools are allowed." });
+        const gone = new AbortController(); res.on("close", () => { if (!res.writableEnded) gone.abort(); }); // cancelled in the page: stop, so it isn't billed further
         try {
-          const msg = await anthropic.beta.messages.create({
-            model,
-            max_tokens: 16000,
-            betas: ["server-side-fallback-2026-07-01"],
-            fallbacks: "default",
-            output_config: { effort: body.effort === "low" ? "low" : "medium" },
-            // Automatic prompt caching: each search round re-sends the whole conversation, which then bills at the cache-read rate.
-            cache_control: { type: "ephemeral" },
-            ...(body.system ? { system: String(body.system).slice(0, 50000) } : {}),
-            ...(tools.length ? { tools: tools.map(t => ({ name: t.name.slice(0, 64), description: String(t.description || "").slice(0, 4000), input_schema: t.input_schema })) } : {}),
-            messages,
-          });
+          const msg = await ai.chat(use.provider, { key: use.key, model: use.model, messages, effort: body.effort === "low" ? "low" : "medium", signal: gone.signal,
+            tools: tools.map(t => ({ name: t.name.slice(0, 64), description: String(t.description || "").slice(0, 4000), input_schema: t.input_schema })) });
           return send(res, 200, msg);
         } catch (err) {
-          if (err instanceof Anthropic.RateLimitError) return send(res, 429, { code: "rate_limited", message: "Rate limited — try again shortly." });
-          if (err instanceof Anthropic.AuthenticationError) return send(res, 401, { code: "not_granted", message: "The Anthropic API key was rejected." });
-          if (err instanceof Anthropic.BadRequestError) return send(res, 400, { code: "invalid_argument", message: "The request was rejected by the API." });
-          if (err instanceof Anthropic.APIError) return send(res, 502, { code: "unavailable", message: `API error ${err.status}` });
+          if (gone.signal.aborted) return;
+          if (err && err.ai) return send(res, err.status === 401 ? 400 : err.status, { code: err.code, message: err.message });
           throw err;
         }
       }
@@ -907,7 +943,7 @@ export async function startServer({
   await new Promise(ok => server.listen(port, host, ok));
   const addr = server.address();
   if (token) allowedHosts.push(`127.0.0.1:${addr.port}`, `localhost:${addr.port}`);
-  log(`Steward Helper ${VERSION} on http://${host === "0.0.0.0" ? "localhost" : host}:${addr.port}  (data: ${dataDir}, AI: ${anthropic ? model : "off"})`);
+  log(`Steward Helper ${VERSION} on http://${host === "0.0.0.0" ? "localhost" : host}:${addr.port}  (data: ${dataDir}, AI: ${acct ? "each person's own key" : (x => x ? x.model : "off")(aiFor(null))})`);
   if (acct) acct.announceSetup();
   if (!password && !token && !acct && !["127.0.0.1", "localhost", "::1"].includes(host)) log("WARNING: no JCAM_PASSWORD set and the server accepts connections from other machines. Anyone who can reach it can read and change its data. Set JCAM_PASSWORD, or put it behind a reverse proxy that requires sign-in.");
   if (stats) server.on("close", stats.flushSync);

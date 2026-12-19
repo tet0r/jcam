@@ -52,7 +52,7 @@ The app shows a notice when a new version is out.
 
 - **Read**: every article, with contract language set apart from the explanation. References like "Article 15.2" are links.
 - **Search**: search for words or "exact phrases", or jump straight to `8.5.G` or `p. 8-4`.
-- **Research**: describe what happened in plain words ("made me stay late on my route and I'm not on the ODL") and see what applies: the situations it recognises (a phrasebook of about 50 everyday ones), the Articles, the best JCAM, manual, LMOU and MRS passages, and matching grievance starters. Tick passages and start a grievance with them cited. On a server or the desktop app it also finds passages that say the same thing in other words, using a small meaning model that runs on the server itself (no API key, nothing sent anywhere). With an API key, an **Enhanced Search** button appears next to the search box: it researches what you typed and adds Claude's written analysis, and every citation Claude gives is checked against the library.
+- **Research**: describe what happened in plain words ("made me stay late on my route and I'm not on the ODL") and see what applies: the situations it recognises (a phrasebook of about 50 everyday ones), the Articles, the best JCAM, manual, LMOU and MRS passages, and matching grievance starters. Tick passages and start a grievance with them cited. On a server or the desktop app it also finds passages that say the same thing in other words, using a small meaning model that runs on the server itself (no API key, nothing sent anywhere). With an API key, an **Enhanced Search** button appears next to the search box: it researches what you typed and adds a written analysis by the AI service you connected, and every citation it gives is checked against the library.
 - **Grievances**:
   - 88 NALC grievance starters are included (Word files in [starters/](starters)). Open one to read it, or start a grievance with its issue, facts, contentions and remedy filled in. You can download or delete them, and upload your own.
   - 14 basic templates, each with a facts checklist and an information-request letter.
@@ -77,9 +77,14 @@ The app shows a notice when a new version is out.
 
 ## AI drafting (optional)
 
-Everything above works without AI. With an Anthropic API key, Claude can draft a grievance's issue, contentions and remedy from your notes, write a Research analysis, and read LMOU photos so they show up in Search. To turn it on, paste a key in **Settings → Drafting with Claude**. On Docker, you can set `ANTHROPIC_API_KEY` instead. Your grievance notes and searches are sent to the Anthropic API only when you press a Claude button or use Enhanced Search.
+Everything above works without AI. Two optional ways to add it:
 
-Research's meaning search is not Claude and needs no key: it uses [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (Apache-2.0), a 23 MB model that the server downloads once from Hugging Face the first time someone uses Research, checks against a fixed SHA-256, and runs locally. It then indexes the shared library (a few minutes) and keeps the index in the data folder.
+- **Your own API key.** Each person can connect Claude (Anthropic), ChatGPT (OpenAI) or Gemini (Google) in **Settings → Your AI**. It turns on Enhanced Search, drafting a grievance's issue, contentions and remedy from your notes, and reading LMOU photos so they show up in Search. A key belongs to one account: there is no server-wide key, and an admin's key works only for that admin. The company bills the key for what is used, separately from a ChatGPT, Gemini or Claude subscription.
+- **Copy for AI.** No key needed. On Research and on each grievance, copy a ready-made request, paste it into any chatbot, and paste its answer back. The grievant, supervisor and steward boxes are left out, but names written in the facts are not, so read it before you paste it.
+
+Either way, Articles, M-numbers and C-numbers in the answer are checked against the library, and any that aren't there are removed. Your text goes to the company whose key you added only when you press one of the AI buttons. Google may use what is sent with a free Gemini key to improve its products, and people may read it, so use a key with billing turned on for real cases.
+
+Research's meaning search is separate and needs no key: it uses [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (Apache-2.0), a 23 MB model that the server downloads once from Hugging Face the first time someone uses Research, checks against a fixed SHA-256, and runs locally. It then indexes the shared library (a few minutes) and keeps the index in the data folder.
 
 ## More details
 
@@ -89,7 +94,7 @@ Change the port line in `docker-compose.yml` to `"8080:8080"` and run `docker co
 
 ### User accounts (Docker)
 
-- **Admin**: the first account, made at setup. Admins manage users and change the shared content: local MOUs, forms, grievance starters, manuals, the JCAM edition, the API key and backups. The grievances and saved passages kept before accounts existed become the first admin's.
+- **Admin**: the first account, made at setup. Admins manage users and change the shared content: local MOUs, forms, grievance starters, manuals, the JCAM edition and backups. The grievances and saved passages kept before accounts existed become the first admin's.
 - **Members**: read everything, and keep their own grievances and saved passages. They can also upload their own local MOUs and forms. Everything a member keeps or uploads is theirs alone: nobody else sees it, admins included. The local MOUs and forms the server shares with everyone can only be changed by an admin. Each member can upload up to 1 GB.
 - **Adding people**: in **Settings → Users**, add someone with a password you give them, or leave the password blank to email them a link to choose their own.
 - **Signups and password resets** need email. In **Settings → Email and signups**, enter your mail provider's SMTP details (for Gmail: `smtp.gmail.com`, port 465, SSL on, and an [app password](https://support.google.com/accounts/answer/185833)) and the address people use to reach the app. Then you can turn on signups: people create an account, confirm their email, and are in as members. Anyone can reset a forgotten password by email.
@@ -122,8 +127,9 @@ If the key is missing or wrong, the server won't start rather than risk damaging
 | `TZ` | UTC | Time zone used for the daily counts in Statistics, e.g. `America/Los_Angeles` |
 | `JCAM_ACCOUNTS` | on | `off` turns user accounts off: one shared space, as before 1.4. Then protect it with `JCAM_PASSWORD`. |
 | `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. With accounts off and no password, the server answers only to IP addresses and local names unless the name is listed here. |
-| `ANTHROPIC_API_KEY` | – | Turns on AI features. You can also paste a key in Settings, or sign in with `ant auth login` on the host. |
-| `JCAM_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
+| `ANTHROPIC_API_KEY` | – | Only with `JCAM_ACCOUNTS=off` or in the desktop app: turns on Claude. Ignored on a server with accounts, where each person adds their own key in Settings. |
+| `JCAM_MODEL` | `claude-opus-5-5` | Claude model used unless a person chooses another in Settings |
+| `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `ANTHROPIC_BASE_URL` | – | Send AI requests through a gateway instead. It receives people's API keys and text. |
 | `JCAM_RESOURCES` | on | `off` hides the resources index, stops its daily fetch and turns off the MRS text search |
 | `JCAM_MEANING` | on | `off` turns off Research's meaning search (and its one-time model download). Keyword research still works. |
 | `JCAM_UPDATE_CHECK` | on | `off` stops the checks for new app versions and JCAM editions |
@@ -154,7 +160,7 @@ The JCAM's text is not part of this repository. Each install builds its own copy
 
 ```
 web/        browser app
-server/     Node server: static files, JSON store, uploads, downloads, Claude proxy
+server/     Node server: static files, JSON store, uploads, downloads, AI proxy
 desktop/    Electron wrapper (portable .exe, installer, AppImage, dmg)
 tools/      build-edition.mjs
 starters/   grievance starters (.docx) added to the Grievances tab on first start

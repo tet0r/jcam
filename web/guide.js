@@ -63,7 +63,8 @@ export function guideTopics(c) {
       <li>Below that, the passages that fit best from the JCAM and contract, the manuals, your local MOUs, the NALC Materials Reference System and other steward resources.</li>
     </ul>
     ${c.desktop || c.server ? `<p>Research also finds passages that say the same thing <b>in other words</b>, even when they share no words with your description. The first time anyone uses it, this takes a few minutes to set up, and you'll see keyword matches until it's ready.</p>` : ""}
-    ${c.ai ? `<p>Use <b>Enhanced Search</b> (next to the search box at the top, or next to Find what applies) to get <b>Claude's analysis</b> as well: which provisions apply, what the union would argue, and what facts to pin down. Every Article, passage and M-document Claude cites is checked against the library first, and any it can't find is removed. Your description is sent to Anthropic only when you use Enhanced Search.</p>` : ""}
+    ${c.ai ? `<p>Use <b>Enhanced Search</b> (next to the search box at the top, or next to Find what applies) to get <b>${c.aiName}'s analysis</b> as well: which provisions apply, what the union would argue, and what facts to pin down. Every Article, passage and M-document it cites is checked against the library first, and any it can't find is removed. Your description is sent to ${c.aiCompany} only when you use Enhanced Search.</p>` : ""}
+    <p><b>Copy for AI</b> does the same with a chatbot of your own, such as ChatGPT, Gemini or Claude, and needs no key. Copy the request, paste it into the chatbot, then paste its whole answer back: the citations are checked the same way.</p>
     ${tip("Leave out names: describe the situation, not the people. Research is a starting point; check every citation against the contract and your facts.")}`);
 
   add("saved", "Saved passages", `
@@ -110,7 +111,9 @@ export function guideTopics(c) {
     <h3>5. The write-up</h3>
     <p>The <b>Write-up</b> puts it all together. <b>Copy write-up</b>, or download it as <b>.docx</b> (Word) or <b>.txt</b>. Keep a dated copy for your file.</p>
     ${c.server ? `<p><b>PS Form 8190</b> fills in the USPS-NALC Joint Step A Grievance Form from the grievance: names, dates, issue, facts, your contentions and the remedy. It asks for a few things the grievance doesn't hold (phone, seniority date, EIN and so on). The form stays editable in any PDF reader, and anything too long for its box goes on a continuation sheet at the end.</p>` : ""}
-    ${c.ai ? `<h3>Draft with Claude</h3><p><b>Suggest a draft</b> reads your facts and cited passages, searches the JCAM, and suggests an issue statement, contentions and remedy. It's a starting point: <b>check every line against your facts</b> before you use it.</p>` : ""}
+    <h3>Draft with AI</h3>
+    ${c.ai ? `<p><b>Suggest a draft</b> has ${c.aiName} read your facts and cited passages, search the JCAM, and suggest an issue statement, contentions and remedy. It's a starting point: <b>check every line against your facts</b> before you use it.</p>` : ""}
+    <p><b>Copy for AI</b> makes the same request for a chatbot of your own, with no key needed. Copy it, paste it into the chatbot, then paste the answer back to use it. The grievant, supervisor and steward boxes are left out, but <b>check the facts for names</b> before you copy: a chatbot company may keep what you paste. In any draft, Articles, M- and C-numbers that aren't in the library are cut. Check manual sections and page numbers yourself.</p>
     <p><b>Case packet</b> puts the whole case in one .zip file to hand to whoever takes it at the next step: a cover sheet, the write-up, ${c.server ? "PS Form 8190, " : ""}the history${c.server ? " and the files you attached" : ""}. Untick anything you don't want in it. Your notes log stays out unless you tick it. The packet isn't encrypted, so share it only with people who need the case.</p>
     <h3>History</h3>
     <p>Each grievance keeps its own <b>History</b>: when a date, status or outcome changed and what it was before, files attached or deleted, passages cited, documents received, and each download. It's automatic, and you can't edit it in the app. Changes to the same field within 10 minutes count as one. Edits to the facts, contentions and so on are listed without the text. A grievance from before this was added starts its history at its next change.</p>
@@ -172,6 +175,7 @@ export function guideTopics(c) {
     <ul>
       <li><b>Appearance</b>: light, dark, or follow your device.</li>
       <li><b>JCAM edition</b>: which edition you read, and newer ones when they come out.</li>
+      <li><b>Your AI</b> (optional): connect Claude, ChatGPT or Gemini with your own API key, to use Enhanced Search and draft grievances here. ${c.accounts ? "The key works only for your account." : ""}</li>
       ${c.accounts ? `<li><b>Download my data</b>: saves your grievances, saved passages and grievance settings to a file. <b>Import a file</b> brings them back. Files attached to grievances aren't in it: open and save any you need to keep.</li>` : `<li><b>Backup</b>: download a full backup, restore one from a file, or take a snapshot now. Snapshots of the text are also taken automatically every day.</li>`}
       ${c.desktop ? `<li>Everything is stored on this computer. The portable version keeps its data in a folder next to the program, so it can live on a USB stick.</li>` : ""}
     </ul>`);

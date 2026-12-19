@@ -70,7 +70,7 @@ export function makeCaps(health) {
 
   const blobToB64 = b => new Promise((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = bad; fr.readAsDataURL(b); });
 
-  // Runs the tool loop in the page; the server only forwards each request to the Claude API.
+  // Runs the tool loop in the page; the server only adds your key and forwards each request to your AI service.
   async function sample(input, opts = {}) {
     let messages;
     if (typeof input === "string") {
@@ -81,10 +81,10 @@ export function makeCaps(health) {
     } else messages = input.map(m => ({ role: m.role, content: m.content }));
     const tools = (opts.tools || []).map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema || { type: "object", properties: {} } }));
     for (let turn = 0; turn < 10; turn++) {
-      const r = await shFetch("api/claude", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages, tools }), signal: opts.signal });
+      const r = await shFetch("api/ai/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages, tools }), signal: opts.signal });
       const msg = await r.json().catch(() => ({}));
       if (!r.ok) throw { code: msg.code || "unavailable", message: msg.message || "HTTP " + r.status };
-      if (msg.stop_reason === "refusal") throw { code: "refused", message: "Claude declined this request." };
+      if (msg.stop_reason === "refusal") throw { code: "refused", message: `${health.aiUse ? health.aiUse.name : "The AI"} declined this request.` };
       const text = (msg.content || []).filter(b => b.type === "text").map(b => b.text).join("");
       if (opts.onText && text) opts.onText({ text, delta: text });
       if (msg.stop_reason === "tool_use" || msg.stop_reason === "pause_turn") {

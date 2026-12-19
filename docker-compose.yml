@@ -20,14 +20,12 @@ services:
       # TZ: America/Los_Angeles
       # Set to "off" for no accounts (one shared space); then set JCAM_PASSWORD instead.
       # JCAM_ACCOUNTS: "off"
-      # Optional: turns on grievance drafting and photo transcription.
-      # You can also paste a key in the app under Settings.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # AI features need nothing here: each person adds their own API key in the app under Settings.
+      # (Only with JCAM_ACCOUNTS off can one key be set for the server: ANTHROPIC_API_KEY)
       # Optional: answer only to these host names (with port if not 80/443), e.g. jcam.example.org
       # JCAM_ALLOWED_HOSTS: jcam.example.org
       # Optional: turn off the check for new app versions and JCAM editions.
       # JCAM_UPDATE_CHECK: "off"
-      # JCAM_MODEL: claude-opus-5-5
     read_only: true
     tmpfs:
       - /tmp

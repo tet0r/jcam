@@ -37,7 +37,7 @@ const LS = {
 };
 let toastT;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600); }
-function modal(html, onMount) { $("#mcard").innerHTML = html; $("#modal").classList.add("on"); onMount && onMount($("#mcard")); const f = $("#mcard [autofocus]") || $("#mcard button"); f && f.focus(); }
+function modal(html, onMount) { const c = $("#mcard").cloneNode(false); $("#mcard").replaceWith(c); c.innerHTML = html; /* a fresh card each time, so the last window's click handlers go with it */ $("#modal").classList.add("on"); onMount && onMount(c); const f = $("#mcard [autofocus]") || $("#mcard button"); f && f.focus(); }
 function closeModal() { $("#modal").classList.remove("on"); }
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal" || e.target.closest("[data-close]")) closeModal(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); document.body.classList.remove("drawer"); } });
@@ -62,6 +62,10 @@ const track = (() => {
     if (!t) t = setTimeout(() => send(false), 20000);
   };
 })();
+// The AI service in use: each person connects their own (Claude, ChatGPT or Gemini) in Settings.
+const aiName = () => SH && SH.health.aiUse ? SH.health.aiUse.name : "Claude";
+const aiCompany = () => SH && SH.health.aiUse ? SH.health.aiUse.company : "Anthropic";
+const aiErr = err => err && ["rate_limited", "billing", "not_granted", "no_model", "refused"].includes(err.code) && err.message ? err.message : `${aiName()} couldn't answer right now. Try again.`;
 const cap = name => SH ? Promise.resolve(SH[name] || null) : CL ? CL.use(name).catch(() => null) : Promise.resolve(null);
 const S = { db: null, uid: null, canEdit: null, assets: null, sample: null, sampleImages: false, downloads: null, builtinOk: true };
 const OFFICIAL_PDF = "https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf";
@@ -483,11 +487,11 @@ async function mrsTextSearch(q, skip, quiet) {
     (j.total > 20 ? `<p><a href="${esc("https://nalc.org/workplace-issues/resources/materials-reference-system?tab=documents&q=" + encodeURIComponent(q))}" target="_blank" rel="noopener noreferrer">See all ${j.total} on nalc.org</a></p>` : "");
 }
 const fmtDay = d => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
-$("#enh").addEventListener("click", () => { // Enhanced Search: the search box's words, researched with Claude's analysis
+$("#enh").addEventListener("click", () => { // Enhanced Search: the search box's words, researched with the AI's analysis
   RS.enh = $("#q").value.trim(); $("#q").blur();
   if (location.hash !== "#research") location.hash = "research"; else route();
 });
-const syncEnh = () => { $("#enh").hidden = !S.sample; };
+const syncEnh = () => { $("#enh").hidden = !S.sample; $("#enh").title = `Research this with ${aiName()}'s analysis`; };
 $("#sform").addEventListener("submit", e => { e.preventDefault(); track("search"); if (location.hash !== "#search") location.hash = "search"; else runSearch(); $("#q").blur(); });
 $("#fKind").addEventListener("change", runSearch); $("#fMan").addEventListener("change", runSearch);
 $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-sid]"); if (a) { e.preventDefault(); openStarter(a.dataset.sid); } }); $("#fArt").addEventListener("change", runSearch);
@@ -786,7 +790,7 @@ function renderGriev(fromRemote) {
       <p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
     ${S.assets && SH ? `<div class="card"><h3 style="margin-top:0">Files</h3><p class="mute small" style="margin-top:0">Statements, management's replies, photos. Only you can open them${SH.health && SH.health.flavor !== "desktop" ? ", and they're stored encrypted" : ""}.</p><div id="gfiles">${filesHtml(g)}</div><label class="btn sm" style="cursor:pointer;margin-top:8px">Attach files<input type="file" id="gfile" multiple hidden></label></div>` : ""}
     <div class="card"><h3 style="margin-top:0">History</h3><p class="mute small" style="margin-top:0">Kept automatically: dates, status, files, citations, edits and downloads.</p><div id="ghist" data-id="${esc(g.id)}">${histHtml(g)}</div></div>
-    <div class="card"><h3 style="margin-top:0">Draft with Claude</h3><p class="small mute">Claude reads your facts, the passages you cited, and searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p><button class="btn pri" data-a="ai" ${S.sample ? "" : "disabled"}>Suggest a draft</button>${S.sample ? "" : `<p class="small mute">${SH ? `Add an Anthropic API key in <a href="#settings">Settings</a> to turn this on.` : "Available when this page is opened from Claude."}</p>`}</div>
+    <div class="card"><h3 style="margin-top:0">Draft with ${S.sample ? aiName() : "AI"}</h3><p class="small mute">${S.sample ? aiName() : "AI"} reads your facts, the passages you cited, and searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p>${S.sample ? `<button class="btn pri" data-a="ai">Suggest a draft</button> ` : ""}<button class="btn" data-a="aicopy">Copy for AI</button><p class="small mute" style="margin-bottom:0">${S.sample ? "" : SH ? `Add your own Claude, ChatGPT or Gemini API key in <a href="#settings">Settings</a> to draft right here. ` : ""}<b>Copy for AI</b> works with any chatbot and needs no key.</p></div>
     <div class="card"><h3 style="margin-top:0">${esc(t.name)}</h3><b class="small">Facts to pin down</b><ul class="small" style="padding-left:18px;margin:6px 0 12px">${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
       <b class="small">Documents (check the ones you have)</b>${g.docs.map((d, i) => `<label class="chk"><input type="checkbox" data-doc="${i}"${d.done ? " checked" : ""}><span>${esc(d.t)}</span></label>`).join("")}
       <div class="row" style="margin-top:6px"><input type="text" id="newdoc" placeholder="Add a document" style="flex:1"><button class="btn sm" data-a="adddoc">Add</button></div></div>
@@ -890,6 +894,7 @@ $("#gwrap").addEventListener("click", async e => {
   }); }
   if (a === "adddoc") { const v = $("#newdoc").value.trim(); if (v) { g.docs.push({ t: v, done: true }); GRV.put(g); renderGriev(); } }
   if (a === "ai") aiDraft(g);
+  if (a === "aicopy") copyDraft(g);
   if (a === "log") { const inp = $("#lognew"), t = inp.value.trim(); if (!t) { inp.focus(); return; } g.log.push({ d: $("#logd").value || dayKey(new Date()), t: t.slice(0, 4000) }); GRV.put(g); inp.value = ""; $("#glog").innerHTML = logHtml(g); }
   if (a === "remand") { const d = $("#remd").value; if (!d) { $("#remd").focus(); return; } (g.remands = g.remands || []).push({ d, to: $("#remto").value, t: $("#remt").value.trim().slice(0, 500) }); g.log.push({ d, t: `Remanded to ${$("#remto").value}`, auto: 1 }); GRV.put(g); renderGriev(); }
   if (a === "num") { g.gnum = takeNumber(); GRV.put(g); renderGriev(); }
@@ -1243,26 +1248,30 @@ function passagesForAi(q, n = 8) {
     return { source: ED.title, page: b.pg, article: chLabel(c), section: b.r || "", type: d.k === "c" ? "contract language" : "JCAM explanation", text: d.t.slice(0, 900) };
   });
 }
-async function aiDraft(g) {
+// The drafting request. For another chatbot (chat) there's no search tool, and the grievant's name is left out.
+function draftPrompt(g, chat) {
   const t = tplOf(g);
   const pass = passagesFor(g).slice(0, 8).map(p => ({ article: p.ch, section: p.ref, page: p.pg, text: p.text.slice(0, 900) }));
-  const input = `You are helping a union steward (NALC, city letter carriers) write the union's side of a grievance for the Joint Step A form.
+  return `You are helping a union steward (NALC, city letter carriers) write the union's side of a grievance for the Joint Step A form.
 Rules:
-- Use ONLY the JCAM, contract, USPS manual and Local MOU text given below or returned by the search_jcam tool as authority. Cite each point as (JCAM p. X-Y, Article N.N), (ELM 513.361) / (M-39 242.3) / (M-41 112.3), or (LMOU, page N). Manual provisions that directly relate to wages, hours or working conditions are enforceable through Article 19.
+- Use ONLY the JCAM, contract, USPS manual and Local MOU text given below${chat ? "" : " or returned by the search_jcam tool"} as authority. Cite each point as (JCAM p. X-Y, Article N.N), (ELM 513.361) / (M-39 242.3) / (M-41 112.3), or (LMOU, page N). Manual provisions that directly relate to wages, hours or working conditions are enforceable through Article 19.
 - Never invent facts, dates, names, case numbers or arbitration citations. Where a fact is missing, write [what is needed] in brackets.
 - Write in plain, firm, factual language in the union's voice. Contentions should be numbered and each tie a fact to a provision.
 - Return JSON only: {"issue": string, "facts": string, "contentions": string, "remedy": string (numbered lines), "missing": [questions the steward should answer]}.
 
 Grievance type: ${t.name}
 Current fields:
-${JSON.stringify({ title: g.title, grievant: g.grievant, craft: g.craft, station: g.station, datesOfViolation: g.dIncident, dateLearned: g.dLearned, issue: g.issue, facts: g.facts, contentions: g.contentions, remedy: g.remedy, documentsOnHand: g.docs.filter(d => d.done).map(d => d.t) }, null, 1)}
+${JSON.stringify({ title: g.title, ...(chat ? {} : { grievant: g.grievant }), craft: g.craft, station: g.station, datesOfViolation: g.dIncident, dateLearned: g.dLearned, issue: g.issue, facts: g.facts, contentions: g.contentions, remedy: g.remedy, documentsOnHand: g.docs.filter(d => d.done).map(d => d.t) }, null, 1)}
 
 Passages the steward cited:
 ${JSON.stringify(g.cites.map(c => ({ source: c.edition, page: c.pg, section: c.ref, text: c.text.slice(0, 1200) })), null, 1)}
 
 Suggested passages for this type of grievance:
 ${JSON.stringify(pass, null, 1)}`;
-  modal(`<h3>Drafting with Claude…</h3><div class="prog"><i style="width:35%"></i></div><p class="mute small" id="aist">Reading the facts and the JCAM.</p><div class="row" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+}
+async function aiDraft(g) {
+  const input = draftPrompt(g);
+  modal(`<h3>Drafting with ${aiName()}…</h3><div class="prog"><i style="width:35%"></i></div><p class="mute small" id="aist">Reading the facts and the JCAM.</p><div class="row" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
   const ctl = new AbortController(); const stop = () => ctl.abort();
   $("#modal").addEventListener("click", function h(e) { if (e.target.closest("[data-close]")) { stop(); this.removeEventListener("click", h); } });
   const tools = [{ name: "search_jcam", description: "Search the JCAM (plus the branch's Local MOUs and any USPS manuals loaded: ELM, M-39, M-41) for passages. Use specific words or a quoted phrase. Returns up to 8 passages with page and section.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: ({ query }) => { const st = $("#aist"); if (st) st.textContent = "Searching: " + query; return passagesForAi(query); } }];
@@ -1272,11 +1281,18 @@ ${JSON.stringify(pass, null, 1)}`;
     else { const r = await S.sample(input, { tools, signal: ctl.signal }); out = JSON.parse((r.text.match(/\{[\s\S]*\}/) || ["{}"])[0]); }
   } catch (err) {
     if (ctl.signal.aborted) return;
-    modal(`<h3>Couldn't draft right now</h3><p>${esc(err && err.code === "rate_limited" ? "Too many requests — wait a minute and try again." : err && err.code === "not_granted" ? "Claude isn't available on this page." : "Something went wrong. Try again.")}</p><button class="btn" data-close>Close</button>`); return;
+    modal(`<h3>Couldn't draft right now</h3><p>${esc(aiErr(err))}</p><button class="btn" data-close>Close</button>`); return;
   }
+  showDraft(g, out, input);
+}
+// A suggested draft, from the service in use or pasted from a chatbot. Articles, M- and C-numbers the library
+// doesn't have are removed, unless they were in what the steward gave it.
+function showDraft(g, out, given) {
   if (!out || typeof out !== "object") { modal(`<h3>No draft came back</h3><button class="btn" data-close>Close</button>`); return; }
+  const sc = citeScrubber(given);
+  out = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, typeof v === "string" ? sc.scrub(v) : Array.isArray(v) ? v.filter(x => typeof x === "string").map(x => sc.scrub(x)) : v]));
   const parts = ["issue", "facts", "contentions", "remedy"].filter(k => typeof out[k] === "string" && out[k].trim());
-  modal(`<h3>Suggested draft</h3><p class="mute small">Review every line against your facts before using it.</p>
+  modal(`<h3>Suggested draft</h3><p class="mute small">Review every line against your facts before using it.</p>${sc.removed ? `<p class="small">${sc.removed} Article, M- or C-number${sc.removed === 1 ? "" : "s"} couldn't be found in the library and ${sc.removed === 1 ? "was" : "were"} cut. Look for “[citation removed]”.</p>` : ""}
     ${parts.map(k => `<div class="fld"><span><b>${k[0].toUpperCase() + k.slice(1)}</b><span class="row"><button class="btn sm" data-use="${k}" data-m="r">Replace</button><button class="btn sm" data-use="${k}" data-m="a">Append</button></span></span><textarea data-k="${k}" rows="6">${esc(out[k])}</textarea></div>`).join("")}
     ${Array.isArray(out.missing) && out.missing.length ? `<h3>Still needed</h3><ul class="small">${out.missing.map(m => `<li>${esc(m)}</li>`).join("")}</ul>` : ""}
     <div class="row" style="margin-top:12px"><button class="btn pri" data-all>Use all (replace)</button><button class="btn" data-close>Close</button></div>`, c => {
@@ -1292,7 +1308,7 @@ ${JSON.stringify(pass, null, 1)}`;
 // ---------- Research: describe what happened, find what applies ----------
 // Works with no API key: the phrasebook turns everyday wording into contract topics, keyword ranking
 // scores every passage, and (on a server) the meaning search adds passages that say the same thing in
-// other words. With Claude available, Enhanced Search also gets a written analysis whose citations are all checked
+// other words. With an AI service connected, Enhanced Search also gets a written analysis whose citations are all checked
 // against the library before they're shown.
 const RS = { text: "", out: null, picked: new Map(), ai: null, seq: 0, busy: false };
 const RS_EX = ["My supervisor made me work 2 hours of overtime on my own route, and I'm not on the ODL. Two carriers on the list were sent home on time.",
@@ -1301,10 +1317,10 @@ const RS_EX = ["My supervisor made me work 2 hours of overtime on my own route, 
 function renderResearch() {
   const w = $("#rswrap");
   w.innerHTML = `<h2>Research</h2>
-    <p class="mute">Describe what happened in your own words: who, what, when. Steward Helper finds the Articles, JCAM passages, manuals, MRS documents and grievance starters that apply.${S.sample ? " Enhanced Search adds a written analysis by Claude." : ""}</p>
+    <p class="mute">Describe what happened in your own words: who, what, when. Steward Helper finds the Articles, JCAM passages, manuals, MRS documents and grievance starters that apply.${S.sample ? ` Enhanced Search adds a written analysis by ${aiName()}.` : ""}</p>
     <form id="rsform"><textarea id="rstext" rows="5" maxlength="4000" placeholder="e.g. My supervisor made me stay 2 hours on my own route though I'm not on the ODL…" style="width:100%">${esc(RS.text)}</textarea>
-    <div class="row" style="margin-top:8px"><button class="btn pri" type="submit">Find what applies</button>${S.sample ? `<button class="btn" type="button" data-a="rsenh">Enhanced Search</button>` : ""}<span class="mute small">Try:</span>${RS_EX.map((x, i) => `<button class="btn sm" type="button" data-rsex="${i}">${esc(x.split(/[.,]/)[0].slice(0, 42))}…</button>`).join("")}</div></form>
-    <p class="mute small">Leave out names and anything private: the description stays in this window${S.sample ? ", unless you use Enhanced Search, which sends it to Anthropic for Claude's analysis" : ""}.</p>
+    <div class="row" style="margin-top:8px"><button class="btn pri" type="submit">Find what applies</button>${S.sample ? `<button class="btn" type="button" data-a="rsenh">Enhanced Search</button>` : ""}<button class="btn" type="button" data-a="rscopy" title="For ChatGPT, Gemini, Claude or any other chatbot. No key needed.">Copy for AI</button><span class="mute small">Try:</span>${RS_EX.map((x, i) => `<button class="btn sm" type="button" data-rsex="${i}">${esc(x.split(/[.,]/)[0].slice(0, 42))}…</button>`).join("")}</div></form>
+    <p class="mute small">Leave out names and anything private: the description stays in this window${S.sample ? `, unless you use Enhanced Search, which sends it to ${aiCompany()} for ${aiName()}'s analysis` : ""}. <b>Copy for AI</b> makes a request you can paste into any chatbot yourself.</p>
     <div id="rsout"></div>`;
   if (RS.out) drawResearch();
 }
@@ -1316,6 +1332,7 @@ $("#rswrap").addEventListener("click", e => {
   if (b.dataset.rsnew != null) { startFromResearch(b.dataset.rsnew); return; }
   if (b.dataset.a === "rsai") aiResearch();
   if (b.dataset.a === "rsenh") runResearch($("#rstext").value, { ai: true });
+  if (b.dataset.a === "rscopy") copyResearch();
 });
 $("#rswrap").addEventListener("change", e => {
   const k = e.target.dataset.pick; if (k == null) return;
@@ -1387,7 +1404,7 @@ async function runResearch(text, { ai = false } = {}) {
     if (h.k === "s") { const s = starters.find(y => y.id === h.id); if (!s) continue; const e = o.sts.find(y => y.s === s); if (e) e.sem = Math.max(e.sem, sem); else o.sts.push({ s, kw: 0, sem, why: [] }); }
   }
   drawResearch();
-  if (ai) aiResearch(); // Enhanced Search: Claude's analysis as well
+  if (ai) aiResearch(); // Enhanced Search: the AI's analysis as well
 }
 function rsRank(list) { // keywords and meaning on one scale: the best of each counts 1
   const max = Math.max(1, ...list.map(e => e.kw)), top = Math.max(0, ...list.map(e => e.sem)), floor = Math.max(0.18, top - 0.16);
@@ -1413,7 +1430,7 @@ function drawResearch() {
     ${o.topics.length ? `<div class="card" style="margin:14px 0"><h3 style="margin-top:0">This sounds like</h3>${o.topics.map(({ topic: t, hits }) => `<div class="rstopic"><b>${esc(t.name)}</b> <span class="mute small">(“${esc(hits.slice(0, 2).join("”, “"))}”)</span><div class="small">${t.refs.map(refLink).join(" · ")}${t.man ? ` · ${t.man.map(esc).join(" · ")}` : ""}</div></div>`).join("")}</div>`
       : `<p class="mute small" style="margin-top:14px">No common situation recognised from the wording; showing the closest matches.</p>`}
     ${mNote ? `<p class="mute small">${esc(mNote)}</p>` : ""}
-    ${RS.ai ? `<div class="card" id="rsai" style="margin:14px 0">${aiResearchHtml()}</div>` : S.sample ? "" : SH ? `<p class="mute small">Add an Anthropic API key in <a href="#settings">Settings</a> to get a written analysis from Claude as well.</p>` : ""}
+    ${RS.ai ? `<div class="card" id="rsai" style="margin:14px 0">${aiResearchHtml()}</div>` : S.sample ? "" : SH ? `<p class="mute small">For a written analysis as well, use <b>Copy for AI</b> with any chatbot, or add your own Claude, ChatGPT or Gemini API key in <a href="#settings">Settings</a>.</p>` : ""}
     <div class="card" style="margin:14px 0"><h3 style="margin-top:0">Start a grievance</h3>
       <p class="small mute" style="margin-top:0">Your description goes in as the facts, with the passages you tick below cited. <span id="rspicked">${RS.picked.size ? `${RS.picked.size} passage${RS.picked.size === 1 ? "" : "s"} ticked will be cited` : "Tick passages to cite them"}</span>.</p>
       ${sts.length ? `<b class="small">Grievance starters</b><div class="list" style="margin:6px 0 10px">${sts.map(e => `<div class="grow"><button class="gitem" data-rsst="${esc(e.s.id)}"><b>${esc(e.s.title)}</b>${e.why && e.why.length ? `<span class="mute small">${esc(e.why.slice(0, 2).join(" · "))}</span>` : ""}</button><button class="btn sm" data-rsnew="s:${esc(e.s.id)}">Start from this</button></div>`).join("")}</div>` : ""}
@@ -1435,33 +1452,31 @@ function startFromResearch(what) {
   GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); location.hash = "grievances"; toast(RS.picked.size ? `Grievance started with ${RS.picked.size} citation${RS.picked.size === 1 ? "" : "s"}` : "Grievance started");
 }
 
-// ---- Claude's analysis, with every citation checked against the library ----
+// ---- the AI's analysis, with every citation checked against the library ----
 function aiResearchHtml() {
   const a = RS.ai;
   if (!a) return "";
-  if (a.busy) return `<h3 style="margin-top:0">Claude's analysis</h3><div class="prog"><i style="width:40%"></i></div><p class="mute small" id="rsaist">${esc(a.status || "Reading your description and the passages…")}</p>`;
-  if (a.err) return `<h3 style="margin-top:0">Claude's analysis</h3><p>${esc(a.err)}</p><button class="btn sm" data-a="rsai">Try again</button>`;
+  const title = a.pasted ? "Your chatbot's analysis" : `${aiName()}'s analysis`;
+  if (a.busy) return `<h3 style="margin-top:0">${title}</h3><div class="prog"><i style="width:40%"></i></div><p class="mute small" id="rsaist">${esc(a.status || "Reading your description and the passages…")}</p>`;
+  if (a.err) return `<h3 style="margin-top:0">${title}</h3><p>${esc(a.err)}</p><button class="btn sm" data-a="rsai">Try again</button>`;
   const o = a.out, cite = c => `<a href="${esc(c.href)}"${c.p ? ` title="${esc(c.p.text.slice(0, 200))}"` : ""}${/^https:/.test(c.href) ? ` target="_blank" rel="noopener noreferrer"` : ""}>${esc(c.label)}</a>`;
-  return `<h3 style="margin-top:0">Claude's analysis</h3>
+  return `<h3 style="margin-top:0">${title}</h3>
     ${o.summary ? `<p>${esc(o.summary)}</p>` : ""}
     ${(o.points || []).map(p => `<div class="rspoint"><b>${esc(p.title)}</b><p style="margin:4px 0">${esc(p.text)}</p>${p.cites.length ? `<div class="small">${p.cites.map(cite).join(" · ")}</div>` : ""}</div>`).join("")}
     ${o.questions && o.questions.length ? `<b class="small">Facts to pin down</b><ul class="small" style="margin:4px 0 8px">${o.questions.map(q => `<li>${esc(q)}</li>`).join("")}</ul>` : ""}
-    ${o.removed ? `<p class="mute small">${o.removed} citation${o.removed === 1 ? "" : "s"} Claude gave couldn't be found in the library and ${o.removed === 1 ? "was" : "were"} removed.</p>` : ""}
+    ${o.removed ? `<p class="mute small">${o.removed} citation${o.removed === 1 ? "" : "s"} it gave couldn't be found in the library and ${o.removed === 1 ? "was" : "were"} removed.</p>` : ""}
     <p class="mute small">A starting point: check every point against the contract and your facts.</p>`;
 }
-async function aiResearch() {
-  if (!S.sample || !RS.out) return;
-  const o = RS.out, seq = RS.seq, ranked = rsRank([...o.kw.values()]).slice(0, 14);
+// The request, and what each id in it points to. For another chatbot (chat) there's no search tool, so it gets more passages.
+function researchPrompt(chat) {
+  const o = RS.out, ranked = rsRank([...o.kw.values()]).slice(0, chat ? 24 : 14);
   const lib = new Map(); // id the model may cite -> what it points to
   const addP = d => { const id = "P" + (lib.size + 1); const p = rsPassage(d); lib.set(id, { kind: "p", p, d, href: d.src === "l" ? `#lmou-${d.lid}/p${d.qi}` : d.src === "m" ? `#m/${d.mk}/b${d.ci}-${d.bi}` : `#b${d.ci}-${d.bi}`, label: citeOf(p) }); return id; };
   const pass = ranked.map(({ d }) => ({ id: addP(d), source: d.src === "j" ? (d.k === "c" ? "National Agreement" : "JCAM") : d.src === "m" ? MAN[d.mk].info.short : "Local MOU", cite: lib.get("P" + lib.size).label, text: d.t.slice(0, 900) }));
   const mrs = rsRank([...o.res.values()]).filter(e => MRS_COLLS.has(e.x.c)).slice(0, 8).map(e => { const id = "R" + (lib.size + 1); lib.set(id, { kind: "r", href: e.x.u, label: e.x.t }); return { id, document: e.x.t, summary: (e.x.d || e.x.s || "").slice(0, 500) }; });
-  RS.ai = { busy: true }; const box = () => $("#rsai"); if (box()) box().innerHTML = aiResearchHtml();
-  const tools = [{ name: "search_library", description: "Search the JCAM, the National Agreement, any USPS manuals loaded (ELM, M-39, M-41) and the branch's Local MOUs. Use specific words or a quoted phrase. Returns passages, each with an id you can cite.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
-    execute: ({ query }) => { const st = $("#rsaist"); if (st) st.textContent = "Searching: " + query; return searchAll(String(query || ""), {}, 12).filter(({ d }) => d.src !== "s" && (d.src !== "j" || ED.chapters[d.ci].kind !== "index")).slice(0, 8).map(({ d }) => ({ id: addP(d), cite: lib.get("P" + lib.size).label, text: d.t.slice(0, 900) })); } }];
   const input = `You are helping a union steward (NALC, city letter carriers) understand which contract provisions apply to a situation a carrier described.
 Rules:
-- Use ONLY the passages below or returned by the search_library tool as authority. Cite them by their id (P1, P7, R2) in each point's "cites" list. Never cite anything else, and never invent article numbers, case numbers, M-numbers or arbitration awards.
+- Use ONLY the passages below${chat ? "" : " or returned by the search_library tool"} as authority. Cite them by their id (P1, P7, R2) in each point's "cites" list. Never cite anything else, and never invent article numbers, case numbers, M-numbers or arbitration awards.
 - Be plain and practical. Say what the union would argue, and where the answer depends on facts not given, say which.
 - Return JSON only: {"summary": string (2-3 sentences), "points": [{"title": string, "text": string, "cites": [ids]}] (2-6 points), "questions": [facts the steward should pin down], "template": one of ${JSON.stringify(TEMPLATES.map(t => t.id))} or null}.
 
@@ -1475,39 +1490,105 @@ ${JSON.stringify(pass, null, 1)}
 
 NALC Materials Reference System documents found:
 ${JSON.stringify(mrs, null, 1)}`;
+  return { input, lib, addP };
+}
+async function aiResearch() {
+  if (!S.sample || !RS.out) return;
+  const seq = RS.seq, { input, lib, addP } = researchPrompt();
+  RS.ai = { busy: true }; const box = () => $("#rsai"); if (box()) box().innerHTML = aiResearchHtml();
+  const tools = [{ name: "search_library", description: "Search the JCAM, the National Agreement, any USPS manuals loaded (ELM, M-39, M-41) and the branch's Local MOUs. Use specific words or a quoted phrase. Returns passages, each with an id you can cite.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    execute: ({ query }) => { const st = $("#rsaist"); if (st) st.textContent = "Searching: " + query; return searchAll(String(query || ""), {}, 12).filter(({ d }) => d.src !== "s" && (d.src !== "j" || ED.chapters[d.ci].kind !== "index")).slice(0, 8).map(({ d }) => ({ id: addP(d), cite: lib.get("P" + lib.size).label, text: d.t.slice(0, 900) })); } }];
   let out;
   try {
     if (typeof S.sample.json === "function") out = await S.sample.json(input, { tools });
     else { const r = await S.sample(input, { tools }); out = JSON.parse((r.text.match(/\{[\s\S]*\}/) || ["{}"])[0]); }
   } catch (err) {
     if (seq !== RS.seq) return;
-    RS.ai = { err: err && err.code === "rate_limited" ? "Too many requests: wait a minute and try again." : "Claude couldn't answer right now. Try again." }; if (box()) box().innerHTML = aiResearchHtml(); return;
+    RS.ai = { err: aiErr(err) }; if (box()) box().innerHTML = aiResearchHtml(); return;
   }
   if (seq !== RS.seq) return;
   track("research_ai");
-  RS.ai = { out: checkAiCites(out, lib) }; if (box()) box().innerHTML = aiResearchHtml();
+  RS.ai = { out: checkAiCites(out, lib, input) }; if (box()) box().innerHTML = aiResearchHtml();
 }
 // Keep only citations that point at something in the library; also strip any article, M- or C-number
 // written into the text that the library doesn't have.
-function checkAiCites(out, lib) {
-  let removed = 0, known = null;
+// Numbers that were in the request itself (given) are left alone.
+function citeScrubber(given = "") {
+  const self = { removed: 0 }; let known = null; const had = new Set((given.match(/\b[MC]-?\d{4,5}\b/g) || []).map(x => x[0] + x.replace(/\D/g, "").padStart(5, "0")));
   const knownRefs = () => known ||= new Set(ED.chapters.flatMap(c => c.blocks.map(b => (b.r || "").toUpperCase()).filter(Boolean))); // every section number the JCAM uses
-  const str = v => typeof v === "string" ? v.trim() : "";
-  const scrub = t => t.replace(/\b(M|C)-?(\d{4,5})\b/g, (m, k, n) => { const num = `${k}-${n.padStart(5, "0")}`; if (k === "M" && RES.all.some(x => (x.t || "").toUpperCase() === num)) return m; removed++; return "[citation removed]"; })
+  self.scrub = t => t.replace(/\b(M|C)-?(\d{4,5})\b/g, (m, k, n) => { const num = `${k}-${n.padStart(5, "0")}`; if (had.has(k + n.padStart(5, "0"))) return m; if (k === "M" && RES.all.some(x => (x.t || "").toUpperCase() === num)) return m; self.removed++; return "[citation removed]"; })
     .replace(/\bArticle\s+(\d{1,2})(?:\.(\d{1,2})((?:\.[A-Za-z0-9]{1,3})*))?/g, (m, a, s, rest) => {
-      if (!IX.chById.has("a" + a)) { removed++; return "[citation removed]"; }
+      if (!IX.chById.has("a" + a)) { self.removed++; return "[citation removed]"; }
       if (!s) return m;
       const want = ["a" + a, s, ...(rest || "").toUpperCase().split(".").filter(Boolean)], id = resolveRef(a, s, (rest || "").toUpperCase());
       if (id && id.toUpperCase() === want.join("-").toUpperCase() || knownRefs().has([a, s, ...want.slice(2)].join(".").toUpperCase())) return m;
-      removed++; return "Article " + (id ? id.slice(1).split("-").join(".") : a); // keep only the part that exists
+      self.removed++; return "Article " + (id ? id.slice(1).split("-").join(".") : a); // keep only the part that exists
     });
+  return self;
+}
+function checkAiCites(out, lib, given) {
+  const sc = citeScrubber(given), scrub = sc.scrub, str = v => typeof v === "string" ? v.trim() : "";
   const points = (Array.isArray(out && out.points) ? out.points : []).slice(0, 8).map(p => {
-    const cites = []; for (const id of Array.isArray(p && p.cites) ? p.cites : []) { const x = lib.get(String(id).trim()); if (x) { if (!cites.includes(x)) cites.push(x); } else removed++; }
+    const cites = []; for (const id of Array.isArray(p && p.cites) ? p.cites : []) { const x = lib.get(String(id).trim()); if (x) { if (!cites.includes(x)) cites.push(x); } else sc.removed++; }
     return { title: scrub(str(p && p.title)).slice(0, 200), text: scrub(str(p && p.text)).slice(0, 2000), cites };
   }).filter(p => p.title || p.text);
-  for (const x of points.flatMap(p => p.cites)) if (x.kind === "p") { const d = x.d, k = rsKey(d); if (!RS.picked.has(k)) { RS.picked.set(k, x.p); const cb = $(`[data-pick="${CSS.escape(k)}"]`); if (cb) cb.checked = true; } } // what Claude relied on is ticked to cite
+  for (const x of points.flatMap(p => p.cites)) if (x.kind === "p") { const d = x.d, k = rsKey(d); if (!RS.picked.has(k)) { RS.picked.set(k, x.p); const cb = $(`[data-pick="${CSS.escape(k)}"]`); if (cb) cb.checked = true; } } // what the AI relied on is ticked to cite
   const n = $("#rspicked"); if (n) n.textContent = `${RS.picked.size} passage${RS.picked.size === 1 ? "" : "s"} ticked will be cited`;
-  return { summary: scrub(str(out && out.summary)).slice(0, 1200), points, questions: (Array.isArray(out && out.questions) ? out.questions : []).map(q => scrub(str(q)).slice(0, 300)).filter(Boolean).slice(0, 10), removed };
+  return { summary: scrub(str(out && out.summary)).slice(0, 1200), points, questions: (Array.isArray(out && out.questions) ? out.questions : []).map(q => scrub(str(q)).slice(0, 300)).filter(Boolean).slice(0, 10), removed: sc.removed };
+}
+
+// ---------- Copy for AI: the same requests, for a chatbot of your own (no key) ----------
+const CHATBOTS = [["ChatGPT", "https://chatgpt.com/"], ["Gemini", "https://gemini.google.com/"], ["Claude", "https://claude.ai/new"]];
+// What came back may be bare JSON, JSON inside a code block, or just prose.
+function readAnswer(text) {
+  const t = String(text || "").trim(), m = /```(?:json)?\s*(\{[\s\S]*\})\s*```/i.exec(t) || /(\{[\s\S]*\})/.exec(t);
+  if (m) for (const x of [m[1], m[1].replace(/[\u201c\u201d]/g, '"').replace(/,\s*([}\]])/g, "$1")]) { try { const j = JSON.parse(x); if (j && typeof j === "object" && !Array.isArray(j)) return j; } catch { } }
+  return null;
+}
+// parse(text) uses the answer and returns "" when it worked, or what's wrong with it
+function copyDialog({ title, input, names = [], parse }) {
+  const found = names.filter(n => n && new RegExp(`(^|[^\\w])${reEsc(n)}([^\\w]|$)`, "i").test(input));
+  modal(`<h3>${title}</h3>
+    <p class="small" style="margin-top:0"><b>1.</b> Copy this request and paste it into any chatbot. It holds your description, the passages found, and rules against inventing citations.</p>
+    ${found.length ? `<p class="small" style="color:var(--red)">It mentions ${found.map(n => `“${esc(n)}”`).join(" and ")}. Change names in the box before you copy it.</p>` : ""}
+    <textarea id="cptxt" rows="6" aria-label="The request" style="width:100%;font-size:13px">${esc(input)}</textarea>
+    <div class="row" style="margin-top:8px"><button class="btn pri" data-cpgo>Copy</button>${CHATBOTS.map(([n, u]) => `<a class="btn sm" href="${u}" target="_blank" rel="noopener noreferrer">Open ${n}</a>`).join("")}</div>
+    <p class="mute small" style="margin:8px 0 14px">Read it for names and private details first: a chatbot company may keep what you paste, and may use it to train its AI. Nothing is sent until you paste it yourself.</p>
+    <p class="small" style="margin:0 0 6px"><b>2.</b> Paste the chatbot's whole answer here, and its citations are checked against the library.</p>
+    <textarea id="cpans" rows="5" aria-label="The chatbot's answer" placeholder="Paste the answer here" style="width:100%;font-size:13px"></textarea>
+    <p class="small" id="cpmsg" role="status" style="color:var(--red);margin:6px 0 0"></p>
+    <div class="row" style="margin-top:8px"><button class="btn pri" data-use>Check and use the answer</button><button class="btn" data-close>Close</button></div>`, c => {
+    const tx = c.querySelector("#cptxt"), go = c.querySelector("[data-cpgo]");
+    go.onclick = async () => {
+      let ok = false; try { await navigator.clipboard.writeText(tx.value); ok = true; } catch { tx.focus(); tx.select(); try { ok = document.execCommand("copy"); } catch { } } // plain http has no clipboard API
+      go.textContent = ok ? "Copied" : "Press Ctrl+C to copy"; if (ok) track("ai_copy");
+    };
+    c.querySelector("[data-use]").onclick = () => { const bad = parse(c.querySelector("#cpans").value); if (bad) c.querySelector("#cpmsg").textContent = bad; else track("ai_paste"); };
+  });
+}
+const CHAT_JSON = "\n\nRespond with a single JSON object in a code block and nothing else.";
+function copyDraft(g) {
+  const input = draftPrompt(g, true) + CHAT_JSON, nm = s => (s || "").split(/[,\s]+/).filter(w => w.length > 2);
+  copyDialog({ title: "Draft with your own chatbot", input, names: [...new Set([...nm(g.grievant), ...nm(g.supervisor)])], parse: text => {
+    const j = readAnswer(text);
+    if (!j || !["issue", "facts", "contentions", "remedy"].some(k => typeof j[k] === "string" && j[k].trim())) return text.trim() ? "That doesn't have the parts of a draft in it. Copy the chatbot's whole answer, including the { } part, or ask it to answer again in the format requested." : "Paste the answer first.";
+    showDraft(g, j, input); return "";
+  } });
+}
+async function copyResearch() {
+  const text = $("#rstext").value.trim();
+  if (!RS.out || RS.text !== text) await runResearch(text);
+  if (!RS.out || RS.text !== text || text.length < 8) return;
+  const seq = RS.seq;
+  if (!RS.copy || RS.copy.seq !== seq) { const { input, lib } = researchPrompt(true); RS.copy = { seq, lib, input: input + CHAT_JSON }; } // the same ids if it's opened again to paste the answer
+  const { input, lib } = RS.copy;
+  copyDialog({ title: "Analysis from your own chatbot", input, parse: t => {
+    if (seq !== RS.seq) return "The search has changed since this was copied. Copy it again.";
+    if (t.trim().length < 20) return "Paste the answer first.";
+    let j = readAnswer(t);
+    if (!j || !Array.isArray(j.points) && !j.summary) j = { points: t.trim().split(/\n\s*\n/).map(x => ({ title: "", text: x.replace(/\*\*|^#+\s*/gm, ""), cites: [...new Set(x.match(/\b[PR]\d{1,2}\b/g) || [])] })) }; // prose: each paragraph is a point
+    RS.ai = { pasted: true, out: checkAiCites(j, lib, input) }; closeModal(); drawResearch(); const b = $("#rsai"); if (b) b.scrollIntoView({ block: "center" }); return "";
+  } });
 }
 
 // ---------- local MOUs ----------
@@ -1802,10 +1883,10 @@ async function toJpeg(src, max = 2000) {
 async function transcribe(blob) {
   if (!S.sample || !S.sampleImages) return { text: "", how: "needs text — paste it here" };
   const r = await S.sample("Transcribe all the text on this page of a Local Memorandum of Understanding between a Postal Service installation and a letter carrier union branch. Keep item numbers, headings and line breaks between paragraphs (a blank line between paragraphs). Output only the transcribed text. Write [illegible] for words you cannot read.", { images: [blob] });
-  return { text: (r.text || "").trim(), how: "transcribed by Claude — check it against the original" };
+  return { text: (r.text || "").trim(), how: `transcribed by ${aiName()} — check it against the original` };
 }
 // Each PDF (or photo) uploaded here is saved as its own LMOU and shown just as it is. Its text
-// (a PDF's text layer; photos only when Claude is there to read them) is kept behind the scenes so Search can find it.
+// (a PDF's text layer; photos only when an AI service is connected to read them) is kept behind the scenes so Search can find it.
 async function fileText(f, say) {
   if (isPdfFile(f)) {
     const pdfjs = await getPdfjs(), out = [];
@@ -1911,6 +1992,30 @@ function compareEd(a, b) {
   for (const c of a.chapters) if (!mb.has(c.id)) rows.push({ id: c.id, t: chLabel(c), s: "removed" });
   return rows;
 }
+// Each person's own AI service and key. Keys stay on the server; the page only learns whether one is saved.
+let aiPick = null;
+function aiSetHtml() {
+  const L = SH.health.aiServices, on = SH.health.aiUse, x = L.find(y => y.id === (aiPick || (on ? on.provider : "anthropic"))) || L[0], inUse = !!on && on.provider === x.id;
+  const multi = !!SH.health.user, ph = { anthropic: "sk-ant-…", openai: "sk-…", google: "Paste your Gemini API key" }[x.id], url = { anthropic: "https://platform.claude.com/settings/keys", openai: "https://platform.openai.com/api-keys", google: "https://aistudio.google.com/api-keys" }[x.id];
+  return `<p class="small" style="margin-top:0">${on ? `On, using <b>${esc(on.name)}</b> (${esc(on.model)})${on.env ? " with the credentials set on this server or computer" : ""}.` : "Off. Add your own API key to turn on Enhanced Search, grievance drafting and reading LMOU photos."} ${multi ? "The key is yours alone: only your account uses it, and it's stored encrypted. The app never shows it to anyone, admins included." : "The key stays on this computer or server and is never sent to the browser."}</p>
+    <div class="chips" role="group" aria-label="AI service">${L.map(y => `<button class="btn sm" data-aip="${y.id}" aria-pressed="${y === x}">${esc(y.name)}${y.saved ? " ✓" : ""}</button>`).join("")}</div>
+    <form id="aiform" class="form" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))"><label>${esc(x.company)} API key<input type="password" id="aikey" placeholder="${x.saved ? "Saved. Paste a new one to replace it" : ph}" autocomplete="off" spellcheck="false"></label>
+      <label>Model<input type="text" id="aimodel" list="aimodels" value="${esc(x.model)}" placeholder="Standard: ${esc(x.standard)}" maxlength="100" autocomplete="off" spellcheck="false"><datalist id="aimodels">${x.models.map(m => `<option value="${esc(m)}">`).join("")}</datalist></label></form>
+    <div class="row" style="margin-top:10px"><button class="btn pri" type="submit" form="aiform">${inUse ? "Save" : `Use ${esc(x.name)}`}</button>${x.saved ? `<button class="btn" data-a="airemove">Remove key</button>` : ""}<a class="small" href="${url}" target="_blank" rel="noopener noreferrer">Get a key from ${esc(x.company)}</a></div>
+    <p class="small" id="aimsg" role="status" style="margin:8px 0 0"></p>
+    ${x.id === "google" ? `<p class="small" style="margin:8px 0 0"><b>Free Gemini keys:</b> Google may use what you send to improve its products, and people may read it. For anything about a real case, use a key from a project with billing turned on.</p>` : ""}
+    <p class="mute small" style="margin:8px 0 0">${esc(x.company)} bills your key for what you use, separately from a ${esc(x.name)} subscription. No key? <b>Copy for AI</b>, on Research and on each grievance, works with any chatbot.</p>`;
+}
+async function saveAi(body) {
+  const btns = $$("#aibox button"), msg = $("#aimsg"); btns.forEach(b => b.disabled = true); msg.style.color = ""; msg.textContent = body.remove ? "Removing…" : "Checking the key…";
+  try {
+    const r = await shFetch("api/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.message || "Couldn't save that. Try again.");
+    const h = await (await shFetch("api/health", { cache: "no-store" })).json();
+    SH = makeCaps(h); S.sample = SH.sample; S.sampleImages = !!SH.sample; syncEnh(); aiPick = null;
+    $("#aibox").innerHTML = aiSetHtml(); $("#aimsg").textContent = j.note || ""; toast(body.remove ? "Key removed" : `Using ${aiName()}`);
+  } catch (err) { msg.style.color = "var(--red)"; msg.textContent = err.message || "Couldn't save that. Try again."; btns.forEach(b => b.disabled = false); }
+}
 function themeNow() { try { return localStorage.getItem(THEME_KEY) || "system"; } catch (e) { return "system"; } }
 function renderEd() {
   const w = $("#edwrap"), canAdmin = S.canEdit !== false;
@@ -1921,8 +2026,7 @@ function renderEd() {
   ${none ? `<div class="card" style="border-color:var(--boxline);background:var(--box);margin-bottom:16px"><b>Load the JCAM to get started.</b><p class="small" style="margin:6px 0 0">${SH ? "Download it straight from the union's website below, or choose a PDF you already have." : "Choose the JCAM PDF below."} It's read on this device in under a minute.</p></div>` : ""}
   <h3>Appearance</h3>
   <div class="row" role="radiogroup" aria-label="Theme">${["light", "dark", "system"].map(t => `<label class="chk" style="padding:6px 14px;border:1px solid var(--line);border-radius:8px;align-items:center"><input type="radio" name="theme" value="${t}"${th === t ? " checked" : ""}><span>${t === "system" ? "System" : t[0].toUpperCase() + t.slice(1)}</span></label>`).join("")}</div>
-  ${SH && canAdmin ? `<h3>Drafting with Claude</h3><div class="card"><p class="small" style="margin-top:0">${SH.health.ai ? `On — using <b>${esc(SH.health.model)}</b>${SH.health.keySaved ? " with the API key saved here" : " with the server's own credentials"}.` : "Off. Add an Anthropic API key to turn on grievance drafting and photo transcription. The key stays on this server/computer and is never sent to the browser."}</p>
-    <div class="row"><input type="text" id="apikey" placeholder="${SH.health.keySaved ? "Replace saved key…" : "sk-ant-…"}" autocomplete="off" style="flex:1;min-width:220px"><button class="btn" data-a="savekey">Save key</button>${SH.health.keySaved ? `<button class="btn" data-a="clearkey">Remove key</button>` : ""}</div></div>` : ""}
+  ${SH && SH.health.aiServices ? `<h3>Your AI</h3><div class="card" id="aibox">${aiSetHtml()}</div>` : ""}
   <h3>JCAM edition</h3>
   ${none ? "" : `<div class="card"><b>${esc(ED.title)}</b> <span class="mute small">in use${EDKEY === "builtin" ? " · built in" : ""}</span><p class="small mute" style="margin:6px 0 0">${ED.pages.length} pages · ${arts} articles${ED.built ? " · built " + esc(ED.built) : ""}</p></div>`}
   <h3>When a new JCAM comes out</h3>
@@ -1946,7 +2050,7 @@ async function importPdf(file, source = "") {
   const ed = await parseJcam(doc, { onProgress: (i, n) => { bar.style.width = (100 * i / n) + "%"; msg.textContent = `Reading page ${i} of ${n}`; } });
   ed.title = await editionTitleFromDoc(doc); ed.built = isoDay(today()); ed.source = source;
   const arts = ed.chapters.filter(c => c.kind === "article");
-  if (arts.length < 10) { msg.textContent = `Only ${arts.length} articles were found. This doesn't look like a JCAM PDF, or its layout changed enough that the reader needs updating — ask Claude to update the parser.`; return; }
+  if (arts.length < 10) { msg.textContent = `Only ${arts.length} articles were found. This doesn't look like a JCAM PDF, or its layout changed enough that the reader needs updating — please tell us with Contact us.`; return; }
   const diff = ED.chapters.length ? compareEd(ED, ed) : [], changed = diff.filter(r => r.s !== "same");
   edImport = ed;
   msg.textContent = `${ed.title}: ${ed.pages.length} pages, ${arts.length} articles.`;
@@ -1975,18 +2079,8 @@ $("#v-ed").addEventListener("click", async e => {
     } catch (err) { $("#edmsg").textContent = "Couldn't download: " + (err.message || err); }
     b.disabled = false; return;
   }
-  if (b.dataset.a === "savekey" || b.dataset.a === "clearkey") {
-    const key = b.dataset.a === "clearkey" ? "" : $("#apikey").value.trim();
-    if (b.dataset.a === "savekey" && !key) return;
-    try {
-      const r = await shFetch("api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: key }) });
-      const j = await r.json();
-      const h = await (await shFetch("api/health", { cache: "no-store" })).json();
-      SH = makeCaps(h); S.sample = SH.sample; S.sampleImages = !!SH.sample; syncEnh();
-      toast(j.ai ? "Claude drafting is on" : "Key removed"); renderEd();
-    } catch (err) { toast("Couldn't save the key"); }
-    return;
-  }
+  if (b.dataset.aip) { aiPick = b.dataset.aip; $("#aibox").innerHTML = aiSetHtml(); $(`[data-aip="${aiPick}"]`).focus(); return; }
+  if (b.dataset.a === "airemove") { saveAi({ provider: $('#aibox [data-aip][aria-pressed="true"]').dataset.aip, remove: true }); return; }
   if (b.dataset.imp && edImport) {
     const ed = edImport, id = "ed-" + uid();
     b.disabled = true;
@@ -2230,7 +2324,7 @@ $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-rq
 
 // ---------- backup ----------
 function backupHtml() {
-  if (SH && S.canEdit !== false) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. Your API key is never included. Keep backups somewhere safe: they contain grievance details.</p>
+  if (SH && S.canEdit !== false) return `<div class="card"><p class="small" style="margin-top:0">A full backup holds everything on this ${SH.health.flavor === "desktop" ? "computer" : "server"}: grievances, saved passages, local MOUs with their original files, and the JCAM editions you added. API keys are never included. Keep backups somewhere safe: they contain grievance details.</p>
     <div class="row"><button class="btn pri" data-a="bkdown">Download a full backup</button><label class="btn">Restore from a file…<input type="file" id="bkfile" accept=".json,application/json" hidden></label></div>
     <p class="small mute" style="margin:14px 0 6px">Snapshots of your text (not uploaded files) are taken automatically each day and before every restore; the newest 30 are kept.</p>
     <div id="bksnaps" class="small mute">Loading…</div>
@@ -2274,6 +2368,10 @@ async function restoreFile(file) {
   }
   toast(b && b.format === "jcam-backup" ? "Full backups can only be restored in the self-hosted or desktop app." : "That isn't a Steward Helper backup file.");
 }
+$("#v-ed").addEventListener("submit", e => {
+  if (e.target.id !== "aiform") return; e.preventDefault();
+  saveAi({ provider: $('#aibox [data-aip][aria-pressed="true"]').dataset.aip, key: $("#aikey").value.trim(), model: $("#aimodel").value.trim() });
+});
 $("#v-ed").addEventListener("change", e => {
   if ((e.target.id === "bkfile" || e.target.id === "myfile") && e.target.files[0]) { restoreFile(e.target.files[0]); e.target.value = ""; }
 });
@@ -2424,7 +2522,7 @@ function firstVisit() {
   LS.set("sh.guideSeen", true); return true;
 }
 function renderHelp(id) {
-  const c = { server: !!SH, desktop: !!SH && SH.health.flavor === "desktop", accounts: !!(SH && SH.health.accounts && SH.health.user), ai: !!S.sample };
+  const c = { server: !!SH, desktop: !!SH && SH.health.flavor === "desktop", accounts: !!(SH && SH.health.accounts && SH.health.user), ai: !!S.sample, aiName: aiName(), aiCompany: aiCompany() };
   const T = guideTopics(c), i = Math.max(0, T.findIndex(t => t.id === id)), t = T[i];
   $("#hwrap").innerHTML = `<div class="guide">
     <nav class="gnav" aria-label="Help topics">${T.map(x => `<a href="#help/${x.id}"${x === t ? ' aria-current="page"' : ""}>${esc(x.title)}</a>`).join("")}</nav>

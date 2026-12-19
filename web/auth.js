@@ -182,8 +182,8 @@ export function renderAccount(box, health, toast) {
 
 // ---------- Statistics (admins) ----------
 const FEATURE_NAMES = {
-  signin: "Sign-ins", signup: "New accounts", ai: "Claude (AI) requests", search: "Searches", passage_saved: "Passages saved",
-  grievance_new: "Grievances started", docx_export: "Word documents made", lmou_upload: "LMOU files uploaded", form_upload: "Forms uploaded", form8190: "PS Form 8190s filled", research: "Research searches", research_ai: "Research analyses by Claude", griev_file: "Files attached to grievances", griev_export: "Grievance lists exported", griev_calendar: "Deadline calendars exported", griev_packet: "Case packets downloaded", griev_month: "Grievance calendar opened", contact: "Contact messages sent",
+  signin: "Sign-ins", signup: "New accounts", ai: "AI requests", search: "Searches", passage_saved: "Passages saved",
+  grievance_new: "Grievances started", docx_export: "Word documents made", lmou_upload: "LMOU files uploaded", form_upload: "Forms uploaded", form8190: "PS Form 8190s filled", research: "Research searches", research_ai: "Enhanced Search analyses", ai_copy: "Prompts copied for an AI", ai_paste: "AI answers pasted back", griev_file: "Files attached to grievances", griev_export: "Grievance lists exported", griev_calendar: "Deadline calendars exported", griev_packet: "Case packets downloaded", griev_month: "Grievance calendar opened", contact: "Contact messages sent",
 };
 const PAGE_NAMES = {
   "view:read": "Read", "view:research": "Research", "view:search": "Search", "view:saved": "Saved", "view:griev": "Grievances", "view:lmou": "Local MOUs",

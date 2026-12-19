@@ -4,7 +4,9 @@ import { deadlines as dlCalc, nextDeadline, statusFor, STEPS, OUTCOMES, STATUSES
 import { parseJcam, editionTitleFromDoc } from "./parser.js";
 import { detectSelfhost, makeCaps, shFetch } from "./selfhost.js";
 import { parseManual, secId } from "./manual-parser.js";
-import { buildDocx } from "./docx-writer.js";
+import { buildDocx, zipBlob } from "./docx-writer.js";
+import { snapshot, record, addEvent, histText } from "./history.js";
+import { packetNamer } from "./packet.js";
 import { guideTopics } from "./guide.js";
 
 {
@@ -491,13 +493,16 @@ $("#fKind").addEventListener("change", runSearch); $("#fMan").addEventListener("
 $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-sid]"); if (a) { e.preventDefault(); openStarter(a.dataset.sid); } }); $("#fArt").addEventListener("change", runSearch);
 
 // ---------- persistence for private lists (grievances, saved) ----------
-function privateList(name, onChange) {
+// watch: { seen(item): it was loaded, put(item): it is about to be stored }
+function privateList(name, onChange, watch = {}) {
   const key = "jcam." + name;
   const L = { items: new Map(Object.entries(LS.get(key, {}))), cloud: null, timers: {} };
+  const seen = it => { if (watch.seen) watch.seen(it); };
+  L.items.forEach(seen);
   L.all = () => [...L.items.values()];
   L.persistLocal = () => LS.set(key, Object.fromEntries(L.items));
   L.put = (it, delay = 0) => {
-    it.updated = Date.now(); L.items.set(it.id, it); L.persistLocal();
+    it.updated = Date.now(); L.items.set(it.id, it); if (watch.put) watch.put(it); L.persistLocal();
     if (L.cloud) { clearTimeout(L.timers[it.id]); L.timers[it.id] = setTimeout(() => L.cloud.doc(it.id).set(JSON.parse(JSON.stringify(it))).catch(err => toast("Not saved to your account: " + (err.code || "error"))), delay); }
   };
   L.del = id => { L.items.delete(id); L.persistLocal(); if (L.cloud) L.cloud.doc(id).delete().catch(() => { }); };
@@ -511,7 +516,7 @@ function privateList(name, onChange) {
         for (const [id, it] of L.items) if (!remote.has(id)) col.doc(id).set(JSON.parse(JSON.stringify(it))).catch(() => { });
         for (const [id, it] of L.items) if (!remote.has(id)) remote.set(id, it);
       }
-      for (const [id, it] of remote) { const mine = L.items.get(id); if (!mine || (it.updated || 0) >= (mine.updated || 0)) L.items.set(id, it); }
+      for (const [id, it] of remote) { const mine = L.items.get(id); if (mine !== it && (!mine || (it.updated || 0) >= (mine.updated || 0))) { seen(it); L.items.set(id, it); } }
       for (const id of [...L.items.keys()]) if (!remote.has(id)) L.items.delete(id);
       L.persistLocal(); onChange && onChange(true);
     }, () => { });
@@ -563,7 +568,13 @@ $("#savedList").addEventListener("click", e => {
 });
 
 // ---------- grievances ----------
-const GRV = privateList("griev", () => { if (view === "griev") renderGriev(true); });
+// Every change to a grievance is written down in its history (history.js), whichever button made it.
+const gSnaps = new WeakMap();
+const GRV = privateList("griev", () => { if (view === "griev") renderGriev(true); }, {
+  seen: g => gSnaps.set(g, snapshot(g)),
+  put: g => { gSnaps.set(g, record(g, gSnaps.get(g))); const h = $("#ghist"); if (h && h.dataset.id === g.id) h.innerHTML = histHtml(g, h); },
+});
+const gEvent = (g, text) => { addEvent(g, text); GRV.put(g); };
 let gCur = LS.get("jcam.gCur", null);
 const tplOf = g => TEMPLATES.find(t => t.id === g.tpl) || TEMPLATES[TEMPLATES.length - 1];
 function newGrievance(tplId) {
@@ -659,7 +670,7 @@ const deadlines = g => dlCalc(g, today());
 function gMigrate(g) {
   let ch = false;
   if (!Array.isArray(g.log)) { g.log = []; ch = true; }
-  if (g.notes && g.notes.trim()) { g.log.push({ d: dayKey(new Date(g.created || Date.now())), t: g.notes.trim() }); ch = true; }
+  if (g.notes && g.notes.trim()) { g.log.push({ d: dayKey(new Date(g.created || Date.now())), t: g.notes.trim(), auto: 1 }); ch = true; }
   if ("notes" in g) { delete g.notes; ch = true; }
   if (!Array.isArray(g.files)) { g.files = []; ch = true; }
   if (ch) GRV.put(g);
@@ -694,7 +705,7 @@ function grievanceDocx(g) { // the same write-up as assemble(), as a Word file
   if (docs.length) { B.push({ type: "heading", text: "Documents / exhibits" }); docs.forEach((d, i) => B.push({ type: "text", text: `${i + 1}. ${d.t}` })); }
   return buildDocx(B, { title: g.title });
 }
-async function saveDocx(name, blob) { track("docx_export"); try { await S.downloads.save({ filename: fileBase(name) + ".docx", data: blob }); } catch (err) { toast("Download not saved"); } }
+async function saveDocx(name, blob) { track("docx_export"); try { await S.downloads.save({ filename: fileBase(name) + ".docx", data: blob }); return true; } catch (err) { toast("Download not saved"); return false; } }
 function infoRequest(g) {
   const t = tplOf(g);
   const docs = g.docs.length ? g.docs.map(d => d.t) : t.docs;
@@ -740,7 +751,11 @@ function renderGriev(fromRemote) {
   const g = gCur ? GRV.items.get(gCur) : null;
   if (!g) {
     const tplHtml = `<div class="list">${TEMPLATES.map(t => `<button class="gitem" data-tpl="${t.id}"><b>${esc(t.name)}</b><span class="mute small">${t.refs.length ? "Art. " + esc(t.refs.join(", ")) : ""}</span></button>`).join("")}</div>`;
-    w.innerHTML = `<h2>Grievances</h2><p class="mute">Start a grievance from a starter, or from a basic template. Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
+    if (gView === "cal") {
+      w.innerHTML = `<h2>Grievances</h2>${gTabs()}<div id="gcal">${calHtml(list)}</div>${S.downloads ? `<div class="row"><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button></div>` : ""}`;
+      return;
+    }
+    w.innerHTML = `<h2>Grievances</h2>${gTabs()}<p class="mute">Start a grievance from a starter, or from a basic template. Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
       <div class="grid2"><div>${SH ? startersHtml() + `<details class="tpls"><summary>Basic templates (${TEMPLATES.length}), with deadlines and checklists</summary>${tplHtml}</details>` : `<h3>New grievance</h3>${tplHtml}${startersHtml()}`}</div>
       <div><div id="gdue">${dueHtml(list)}</div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div>
         <div class="row" style="margin-top:14px">${S.downloads ? `<button class="btn sm" data-a="csv" title="Every grievance, open and completed, as a spreadsheet">Export spreadsheet</button><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button>` : ""}<button class="btn sm" data-a="gset">Grievance settings</button></div></div></div>`;
@@ -763,13 +778,14 @@ function renderGriev(fromRemote) {
       <div class="row" style="flex-wrap:nowrap;gap:6px"><input type="date" id="logd" value="${dayKey(new Date())}" aria-label="Date of the note" style="width:auto"><input type="text" id="lognew" placeholder="What happened? e.g. Asked for the clock rings; supervisor said Friday" style="flex:1;min-width:0"><button class="btn sm" data-a="log">Add</button></div>
       <div id="glog">${logHtml(g)}</div></div>
     <h3>Write-up</h3><pre class="out" id="gout">${esc(assemble(g))}</pre>
-    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button>${SH && S.downloads ? `<button class="btn" data-a="f8190" title="The USPS-NALC Joint Step A Grievance Form, filled in from this grievance">PS Form 8190</button>` : ""}</div>
+    <div class="row"><button class="btn pri" data-a="copy">Copy write-up</button><button class="btn" data-a="docx" ${S.downloads ? "" : "hidden"}>Download .docx</button><button class="btn" data-a="dl" ${S.downloads ? "" : "hidden"}>Download .txt</button><button class="btn" data-a="info">Information request</button>${SH && S.downloads ? `<button class="btn" data-a="f8190" title="The USPS-NALC Joint Step A Grievance Form, filled in from this grievance">PS Form 8190</button>` : ""}${S.downloads ? `<button class="btn" data-a="packet" title="Everything for this case in one .zip file">Case packet</button>` : ""}</div>
   </div>
   <aside class="side">
     <div class="card"><h3 style="margin-top:0">Steps and time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div>
       <div id="gsteps">${stepsHtml(g)}</div>
       <p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
     ${S.assets && SH ? `<div class="card"><h3 style="margin-top:0">Files</h3><p class="mute small" style="margin-top:0">Statements, management's replies, photos. Only you can open them${SH.health && SH.health.flavor !== "desktop" ? ", and they're stored encrypted" : ""}.</p><div id="gfiles">${filesHtml(g)}</div><label class="btn sm" style="cursor:pointer;margin-top:8px">Attach files<input type="file" id="gfile" multiple hidden></label></div>` : ""}
+    <div class="card"><h3 style="margin-top:0">History</h3><p class="mute small" style="margin-top:0">Kept automatically: dates, status, files, citations, edits and downloads.</p><div id="ghist" data-id="${esc(g.id)}">${histHtml(g)}</div></div>
     <div class="card"><h3 style="margin-top:0">Draft with Claude</h3><p class="small mute">Claude reads your facts, the passages you cited, and searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p><button class="btn pri" data-a="ai" ${S.sample ? "" : "disabled"}>Suggest a draft</button>${S.sample ? "" : `<p class="small mute">${SH ? `Add an Anthropic API key in <a href="#settings">Settings</a> to turn this on.` : "Available when this page is opened from Claude."}</p>`}</div>
     <div class="card"><h3 style="margin-top:0">${esc(t.name)}</h3><b class="small">Facts to pin down</b><ul class="small" style="padding-left:18px;margin:6px 0 12px">${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
       <b class="small">Documents (check the ones you have)</b>${g.docs.map((d, i) => `<label class="chk"><input type="checkbox" data-doc="${i}"${d.done ? " checked" : ""}><span>${esc(d.t)}</span></label>`).join("")}
@@ -848,6 +864,8 @@ $("#gwrap").addEventListener("click", async e => {
   if (b.dataset.st) { openStarter(b.dataset.st); return; }
   if (b.dataset.ren) { renameGrievance(b.dataset.ren); return; }
   if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); window.scrollTo(0, 0); return; }
+  if (b.dataset.gv) { gView = b.dataset.gv; LS.set("jcam.gView", gView); gMonth = null; renderGriev(); const on = $(`#gwrap [data-gv="${gView}"]`); if (on) on.focus(); if (gView === "cal") track("griev_month"); return; }
+  if (b.dataset.cm) { const n = +b.dataset.cm, t = today(), from = n && gMonth || t; gMonth = new Date(from.getFullYear(), from.getMonth() + n, 1); $("#gcal").innerHTML = calHtml(GRV.all()); $(`#gcal [data-cm="${n}"]`).focus(); return; }
   if (b.dataset.a === "csv") { exportCsv(); return; }
   if (b.dataset.a === "ics") { exportIcs(); return; }
   if (b.dataset.a === "gset") { grievSettings(); return; }
@@ -863,16 +881,17 @@ $("#gwrap").addEventListener("click", async e => {
   if (a === "reopen") { setStatus(g, "Draft"); renderGriev(); toast("Reopened"); }
   if (a === "del") modal(`<h3>Delete “${esc(g.title)}”?</h3><p>This removes the grievance${(g.files || []).length ? ` and its ${g.files.length} attached file${g.files.length === 1 ? "" : "s"}` : ""} from your account. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = () => { for (const f of g.files || []) S.assets && S.assets.delete(f.id).catch(() => { }); GRV.del(g.id); gCur = null; closeModal(); renderGriev(); });
   if (a === "copy") copy(assemble(g));
-  if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: fileBase(g.title) + ".txt", data: assemble(g) }); } catch (err) { toast("Download not saved"); } }
-  if (a === "docx" && S.downloads) saveDocx(g.title, grievanceDocx(g));
+  if (a === "dl" && S.downloads) { try { await S.downloads.save({ filename: fileBase(g.title) + ".txt", data: assemble(g) }); gEvent(g, "Write-up downloaded (.txt)"); } catch (err) { toast("Download not saved"); } }
+  if (a === "docx" && S.downloads) { if (await saveDocx(g.title, grievanceDocx(g))) gEvent(g, "Write-up downloaded (Word)"); }
+  if (a === "packet") packetDialog(g);
   if (a === "info") { const txt = infoRequest(g); modal(`<h3>Information request</h3><p class="mute small">Edit as needed, then copy. Keep a dated copy for your file.</p><textarea style="min-height:320px" id="irtxt">${esc(txt)}</textarea><div class="row" style="margin-top:10px"><button class="btn pri" data-cp>Copy</button>${S.downloads ? `<button class="btn" data-dx>Download .docx</button>` : ""}<button class="btn" data-close>Close</button></div>`, c => {
-    c.querySelector("[data-cp]").onclick = () => copy(c.querySelector("#irtxt").value);
-    const dx = c.querySelector("[data-dx]"); if (dx) dx.onclick = () => saveDocx("Information request - " + g.title, buildDocx([{ type: "text", text: c.querySelector("#irtxt").value }], { title: "Information request — " + g.title }));
+    c.querySelector("[data-cp]").onclick = () => { copy(c.querySelector("#irtxt").value); gEvent(g, "Information request copied"); };
+    const dx = c.querySelector("[data-dx]"); if (dx) dx.onclick = async () => { if (await saveDocx("Information request - " + g.title, buildDocx([{ type: "text", text: c.querySelector("#irtxt").value }], { title: "Information request — " + g.title }))) gEvent(g, "Information request downloaded (Word)"); };
   }); }
   if (a === "adddoc") { const v = $("#newdoc").value.trim(); if (v) { g.docs.push({ t: v, done: true }); GRV.put(g); renderGriev(); } }
   if (a === "ai") aiDraft(g);
   if (a === "log") { const inp = $("#lognew"), t = inp.value.trim(); if (!t) { inp.focus(); return; } g.log.push({ d: $("#logd").value || dayKey(new Date()), t: t.slice(0, 4000) }); GRV.put(g); inp.value = ""; $("#glog").innerHTML = logHtml(g); }
-  if (a === "remand") { const d = $("#remd").value; if (!d) { $("#remd").focus(); return; } (g.remands = g.remands || []).push({ d, to: $("#remto").value, t: $("#remt").value.trim().slice(0, 500) }); g.log.push({ d, t: `Remanded to ${$("#remto").value}` }); GRV.put(g); renderGriev(); }
+  if (a === "remand") { const d = $("#remd").value; if (!d) { $("#remd").focus(); return; } (g.remands = g.remands || []).push({ d, to: $("#remto").value, t: $("#remt").value.trim().slice(0, 500) }); g.log.push({ d, t: `Remanded to ${$("#remto").value}`, auto: 1 }); GRV.put(g); renderGriev(); }
   if (a === "num") { g.gnum = takeNumber(); GRV.put(g); renderGriev(); }
   if (a === "f8190") fill8190(g);
 });
@@ -897,7 +916,7 @@ async function attachFiles(g, files) {
     try { const r = await S.assets.upload(f, { private: true }); track("griev_file"); g.files.push({ id: r.id, url: r.url, name: f.name || "file", size: f.size, type: f.type || "", at: Date.now() }); GRV.put(g); n++; $("#gfiles").innerHTML = filesHtml(g); }
     catch (err) { toast(err.message || `${f.name} didn't upload`); }
   }
-  if (n) { g.log.push({ d: dayKey(new Date()), t: `Attached ${n === 1 ? files.find(Boolean).name : n + " files"}` }); GRV.put(g); $("#glog").innerHTML = logHtml(g); toast(n === 1 ? "File attached" : `${n} files attached`); }
+  if (n) { g.log.push({ d: dayKey(new Date()), t: `Attached ${n === 1 ? files.find(Boolean).name : n + " files"}`, auto: 1 }); GRV.put(g); $("#glog").innerHTML = logHtml(g); toast(n === 1 ? "File attached" : `${n} files attached`); }
 }
 // The form asks for a few things the grievance doesn't hold; they're kept on the grievance for next time.
 function fill8190(g) {
@@ -974,18 +993,111 @@ function grievSettings() {
     };
   });
 }
+async function form8190Blob(g) {
+  const cites = g.cites.length ? "\n\nContract provisions and references:\n" + g.cites.map(c => "- " + citeLabel(c)).join("\n") : "";
+  const docs = g.docs.filter(d => d.done).map(d => d.t), files = (g.files || []).map(f => f.name);
+  const body = { ...g, contentions: (g.contentions || "").trim() + cites, attachments: docs.length + files.length, log: undefined, hist: undefined, cites: undefined, docs: undefined, files: undefined, branch: gPrefs().branch || "" };
+  const r = await shFetch("api/forms/8190", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || "The form couldn't be filled"); }
+  return r.blob();
+}
 async function make8190(g) {
   const b = $('[data-a="f8190"]'); if (b) { b.disabled = true; b.textContent = "Filling…"; }
   try {
-    const cites = g.cites.length ? "\n\nContract provisions and references:\n" + g.cites.map(c => "- " + citeLabel(c)).join("\n") : "";
-    const docs = g.docs.filter(d => d.done).map(d => d.t), files = (g.files || []).map(f => f.name);
-    const body = { ...g, contentions: (g.contentions || "").trim() + cites, attachments: docs.length + files.length, log: undefined, cites: undefined, docs: undefined, files: undefined, branch: gPrefs().branch || "" };
-    const r = await shFetch("api/forms/8190", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || "The form couldn't be filled"); }
-    await S.downloads.save({ filename: `PS Form 8190 - ${fileBase(g.title)}.pdf`, data: await r.blob() });
-    track("form8190");
+    await S.downloads.save({ filename: `PS Form 8190 - ${fileBase(g.title)}.pdf`, data: await form8190Blob(g) });
+    track("form8190"); gEvent(g, "PS Form 8190 downloaded");
   } catch (err) { toast(err.message || "The form couldn't be filled"); }
   finally { if (b) { b.disabled = false; b.textContent = "PS Form 8190"; } }
+}
+// ---- history: what changed and when, newest first ----
+const histWhen = t => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+function histHtml(g, box) {
+  const L = [...(g.hist || [])].reverse(), row = e => `<div class="logi"><span><span class="mute small">${esc(histWhen(e.t))}</span><br>${esc(histText(e))}</span></div>`;
+  if (!L.length) return `<p class="mute small" style="margin:0">Nothing yet. Changes are written down here from now on.</p>`;
+  const open = box && box.querySelector("details[open]");
+  return L.slice(0, 5).map(row).join("") + (L.length > 5 ? `<details${open ? " open" : ""}><summary class="small" style="cursor:pointer;padding:6px 0">Earlier (${L.length - 5})</summary>${L.slice(5).map(row).join("")}</details>` : "");
+}
+// ---- case packet: one .zip to hand to the Formal A or Step B representative ----
+function packetDialog(g) {
+  const files = S.assets && SH ? g.files || [] : [], n = (g.hist || []).length;
+  const chk = (attr, label, note, on) => `<label class="chk"><input type="checkbox" ${attr}${on ? " checked" : ""}><span>${label}${note ? `<br><span class="mute small">${note}</span>` : ""}</span></label>`;
+  modal(`<h3>Case packet</h3><p class="mute small">One .zip file with the whole case, to hand to whoever takes it at the next step. It starts with a cover sheet listing the case details and what's inside.</p>
+    ${chk('data-pk="writeup"', "Write-up (Word)", "", true)}
+    ${SH ? chk('data-pk="form"', "PS Form 8190", g.f8190 ? "Uses the extra details you last entered for it" : "Phone, seniority date, EIN and so on will be blank. To add them, use the PS Form 8190 button first.", true) : ""}
+    ${chk('data-pk="hist"', "History", `What changed and when (${n} entr${n === 1 ? "y" : "ies"})`, n > 0)}
+    ${chk('data-pk="log"', "Notes log", "Your private notes. Read them over before you include them.", false)}
+    ${files.length ? `<h4 style="margin:12px 0 4px">Attached files</h4>${files.map((f, i) => chk(`data-pf="${i}"`, esc(f.name), fmtSize(f.size || 0), true)).join("")}` : ""}
+    <p class="small" style="margin:12px 0 0">The packet isn't encrypted, so anyone who gets the file can open it. Share it only with people who need the case.</p>
+    <p class="small" id="pkst" role="status" style="margin:8px 0 0"></p>
+    <div class="row" style="margin-top:10px"><button class="btn pri" data-go>Download packet</button><button class="btn" data-close>Cancel</button></div>`, c => {
+    const go = c.querySelector("[data-go]"), st = c.querySelector("#pkst");
+    go.onclick = async () => {
+      const on = k => { const x = c.querySelector(`[data-pk="${k}"]`); return !!(x && x.checked); };
+      const want = { writeup: on("writeup"), form: on("form"), hist: on("hist"), log: on("log"), files: files.filter((f, i) => c.querySelector(`[data-pf="${i}"]`).checked) };
+      if (!want.writeup && !want.form && !want.hist && !want.log && !want.files.length) { st.textContent = "Tick at least one thing to include."; return; }
+      go.disabled = true;
+      try {
+        const blob = await buildPacket(g, want, t => { st.textContent = t; });
+        if (!go.isConnected || !$("#modal").classList.contains("on")) return; // closed while it was being put together
+        await S.downloads.save({ filename: `Case packet - ${fileBase([g.gnum, g.title].filter(Boolean).join(" "))}.zip`, data: blob });
+        track("griev_packet");
+        const parts = [want.writeup && "write-up", want.form && "PS Form 8190", want.hist && "history", want.log && "notes log", want.files.length && `${want.files.length} file${want.files.length === 1 ? "" : "s"}`].filter(Boolean);
+        gEvent(g, "Case packet downloaded: " + parts.join(", ")); closeModal(); toast("Case packet downloaded");
+      } catch (err) { st.textContent = err.message || "The packet couldn't be made."; go.disabled = false; }
+    };
+  });
+}
+async function buildPacket(g, want, say) {
+  const name = packetNamer(), out = [], list = [], add = (file, data, what) => { out.push({ name: file, data }); list.push([file, what]); };
+  const cover = name("0 Cover sheet.docx"), meta = (label, text) => ({ type: "meta", label, text });
+  if (want.writeup) add(name("1 Write-up.docx"), grievanceDocx(g), "Issue, facts, contentions, cited provisions and remedy");
+  if (want.form) { say("Filling in PS Form 8190…"); add(name("2 PS Form 8190.pdf"), await form8190Blob(g), "Joint Step A Grievance Form"); }
+  if (want.hist) add(name("3 History.docx"), buildDocx([{ type: "title", text: `History: ${g.title}` }, { type: "text", text: "Written down automatically by Steward Helper as the grievance was worked on. Times are when each change was entered, oldest first." },
+    ...(g.hist || []).map(e => meta(histWhen(e.t), histText(e)))], { title: `History: ${g.title}` }), "What changed and when");
+  if (want.log) add(name("4 Notes log.docx"), buildDocx([{ type: "title", text: `Notes log: ${g.title}` }, ...[...(g.log || [])].sort((a, b) => (a.d || "").localeCompare(b.d || "")).map(e => meta(usDate(e.d) || "—", e.t))], { title: `Notes log: ${g.title}` }), "The steward's dated notes");
+  for (const [i, f] of want.files.entries()) {
+    say(`Adding file ${i + 1} of ${want.files.length}…`);
+    const r = await shFetch(f.url).catch(() => null), data = r && r.ok ? await r.blob().catch(() => null) : null;
+    if (!data) throw new Error(`“${f.name}” couldn't be read, so no packet was made. Try again, or untick it.`);
+    add(name(f.name, "Files/"), data, f.at ? `Attached ${new Date(f.at).toLocaleDateString()}` : "Attached file");
+  }
+  say("Putting it together…");
+  const B = [{ type: "title", text: `Case packet: ${g.title}` }];
+  [["Local grievance #", g.gnum], ["Status", g.status], ["Grievant", g.grievant], ["Craft / status", g.craft], ["Installation / station", g.station], ["Steward", g.steward], ["Supervisor", g.supervisor], ["Date(s) of violation", g.dIncident], ["Date learned", usDate(g.dLearned)], ...stepDates(g), ...(g.remands || []).map(r => ["Remanded", `${usDate(r.d)} to ${r.to}${r.t ? " (" + r.t + ")" : ""}`]), ["Packet made", fDate(new Date())]]
+    .filter(x => x[1]).forEach(([l, t]) => B.push(meta(l, t)));
+  const dls = isDone(g) ? [] : deadlines(g).filter(d => !d.met);
+  if (dls.length) { B.push({ type: "heading", text: "Open time limits" }); dls.forEach(d => B.push(meta(d.label, `${fDate(d.due)} (Article ${d.ref})`))); }
+  B.push({ type: "heading", text: "In this packet" }); list.forEach(([f, what]) => B.push(meta(f, what)));
+  const missing = g.docs.filter(d => !d.done);
+  if (missing.length) { B.push({ type: "heading", text: "Documents not marked as received" }); missing.forEach(d => B.push({ type: "text", text: "- " + d.t })); }
+  return zipBlob([{ name: cover, data: buildDocx(B, { title: `Case packet: ${g.title}` }) }, ...out]);
+}
+// ---- month calendar: deadlines and step dates of the open grievances ----
+let gView = LS.get("jcam.gView", "list"), gMonth = null;
+const gTabs = () => `<div class="chips stabs" role="group" aria-label="Grievances view"><button class="btn sm" data-gv="list" aria-pressed="${gView !== "cal"}">List</button><button class="btn sm" data-gv="cal" aria-pressed="${gView === "cal"}">Calendar</button></div>`;
+function calEvents(list) {
+  const by = new Map(), add = (day, e) => { if (!by.has(day)) by.set(day, []); by.get(day).push(e); };
+  for (const g of list) if (!isDone(g)) {
+    for (const d of deadlines(g)) if (!d.met) add(dayKey(d.due), { g, kind: d.left < 0 ? "late" : "due", label: d.label, o: 0 });
+    for (const s of STEPS) for (const [k, l] of s.dates) if (g[k]) add(g[k], { g, kind: "step", label: `${s.name}: ${l}`, o: 1 });
+  }
+  for (const l of by.values()) l.sort((a, b) => a.o - b.o || a.g.title.localeCompare(b.g.title));
+  return by;
+}
+function calHtml(list) {
+  const now = today(), m = gMonth || (gMonth = new Date(now.getFullYear(), now.getMonth(), 1)), by = calEvents(list), tk = dayKey(now);
+  const days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate(), lead = m.getDay(), cells = Math.ceil((lead + days) / 7) * 7;
+  const ev = e => `<button class="cev ${e.kind}" data-g="${esc(e.g.id)}"><b>${e.kind === "late" ? "Overdue: " : e.kind === "due" ? "Due: " : ""}${esc(e.label)}</b><span>${esc([e.g.gnum, e.g.title].filter(Boolean).join(" · "))}</span></button>`;
+  let grid = "", agenda = "";
+  for (let i = 0; i < cells; i++) {
+    const d = addDays(m, i - lead), k = dayKey(d), inM = d.getMonth() === m.getMonth(), es = by.get(k) || [];
+    grid += `<div class="cday${inM ? "" : " out"}${k === tk ? " now" : ""}"><span class="cnum">${d.getDate()}</span>${es.map(ev).join("")}${es.length ? `<span class="cdots" aria-hidden="true">${es.slice(0, 4).map(e => `<i class="${e.kind}"></i>`).join("")}</span>` : ""}</div>`;
+    if (inM && es.length) agenda += `<h4>${esc(fDate(d))}</h4>${es.map(ev).join("")}`;
+  }
+  return `<div class="row calhead"><button class="btn sm" data-cm="-1" aria-label="Previous month">‹</button><h3>${esc(m.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</h3><button class="btn sm" data-cm="1" aria-label="Next month">›</button><button class="btn sm" data-cm="0">Today</button></div>
+    <div class="cal">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(d => `<div class="cdow">${d}</div>`).join("")}${grid}</div>
+    <div class="cagenda">${agenda || `<p class="mute small">Nothing this month.</p>`}</div>
+    <p class="mute small">Deadlines still to meet, and the step dates you've entered, for open grievances. Select one to open the grievance.</p>`;
 }
 $("#gwrap").addEventListener("input", e => {
   const g = GRV.items.get(gCur); if (!g) return;
@@ -1106,7 +1218,7 @@ function grievanceFromStarter(s) {
   const g = newGrievance("blank"), sec = starterSections(s.text || "");
   g.title = s.title; g.starter = s.id;
   for (const k of ["issue", "facts", "contentions", "remedy"]) if (sec[k]) g[k] = sec[k];
-  g.log.push({ d: dayKey(new Date()), t: `Started from grievance starter “${s.title}”. Change every fact and name to fit this case.` });
+  g.log.push({ d: dayKey(new Date()), t: `Started from grievance starter “${s.title}”. Change every fact and name to fit this case.`, auto: 1 });
   GRV.put(g); return g;
 }
 function openStarter(id) {
@@ -1319,7 +1431,7 @@ function startFromResearch(what) {
   else g = newGrievance(id || "blank");
   g.facts = g.facts && kind === "s" ? RS.text + "\n\n" + g.facts : RS.text;
   for (const p of RS.picked.values()) addCite(g, p);
-  if (RS.ai && RS.ai.out) g.log.push({ d: dayKey(new Date()), t: "Started from Research" + (RS.ai.out.summary ? ": " + RS.ai.out.summary.slice(0, 300) : "") });
+  if (RS.ai && RS.ai.out) g.log.push({ d: dayKey(new Date()), t: "Started from Research" + (RS.ai.out.summary ? ": " + RS.ai.out.summary.slice(0, 300) : ""), auto: 1 });
   GRV.put(g); gCur = g.id; LS.set("jcam.gCur", gCur); location.hash = "grievances"; toast(RS.picked.size ? `Grievance started with ${RS.picked.size} citation${RS.picked.size === 1 ? "" : "s"}` : "Grievance started");
 }
 

@@ -59,6 +59,9 @@ The app shows a notice when a new version is out.
   - A date and outcome for each step (Informal Step A, Formal Step A, Step B, arbitration, remands). Every Article 15 time limit is worked out from the real dates, and the status follows them.
   - **Due this week**: every open grievance's deadlines in the next 7 days, overdue ones flagged.
   - A dated notes log, and files attached to each grievance (statements, management's replies, photos), private to the person who attached them.
+  - **Calendar**: a month view of every open grievance's deadlines still to meet and the step dates entered.
+  - **History**: each grievance records its own changes (dates, status, files, citations, downloads) with the time, kept and encrypted with the grievance.
+  - **Case packet**: one .zip with a cover sheet, the write-up, PS Form 8190, the history and the attached files, to hand to the next step's representative. The notes log is left out unless you tick it. The .zip itself is not encrypted.
   - Grievance numbers in your branch's format (e.g. 2026-014), given automatically if you like.
   - Download the finished write-up as .docx or .txt, or fill in **PS Form 8190** (the Joint Step A form) from it.
   - Export every grievance as a spreadsheet (CSV), and the upcoming deadlines as calendar entries (.ics) for a phone.

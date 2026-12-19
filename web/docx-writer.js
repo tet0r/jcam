@@ -3,29 +3,40 @@
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
 
-function zip(files) { // files: [{ name, data: Uint8Array }] → Uint8Array (stored, UTF-8 names)
-  const enc = new TextEncoder(), parts = [], central = [];
+// files: [{ name, data: Uint8Array or Blob }] → a .zip Blob (stored, UTF-8 names). Blobs are read one at a time, so a big packet isn't all in memory.
+export async function zipBlob(files) {
+  const z = zipWriter();
+  for (const f of files) {
+    const isB = f.data instanceof Blob;
+    z.add(f.name, isB ? new Uint8Array(await f.data.arrayBuffer()) : f.data, f.data);
+  }
+  return new Blob(z.end(), { type: "application/zip" });
+}
+function zip(files) { const z = zipWriter(); for (const f of files) z.add(f.name, f.data, f.data); return z.end(); }
+function zipWriter() {
+  const enc = new TextEncoder(), parts = [], central = []; let count = 0;
   const d = new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
   let off = 0;
-  for (const f of files) {
-    const name = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+  const add = (fname, bytes, body) => { // body: what goes into the .zip (the same bytes, perhaps still a Blob)
+    const name = enc.encode(fname), crc = crc32(bytes), n = bytes.length;
     const h = new DataView(new ArrayBuffer(30));
     h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
     h.setUint16(10, time, true); h.setUint16(12, date, true); h.setUint32(14, crc, true); h.setUint32(18, n, true); h.setUint32(22, n, true);
     h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
-    parts.push(new Uint8Array(h.buffer), name, f.data);
+    parts.push(new Uint8Array(h.buffer), name, body);
     const c = new DataView(new ArrayBuffer(46));
     c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
     c.setUint16(12, time, true); c.setUint16(14, date, true); c.setUint32(16, crc, true); c.setUint32(20, n, true); c.setUint32(24, n, true);
     c.setUint16(28, name.length, true); c.setUint32(42, off, true);
     central.push(new Uint8Array(c.buffer), name);
-    off += 30 + name.length + n;
-  }
-  const cdSize = central.reduce((s, x) => s + x.length, 0), e = new DataView(new ArrayBuffer(22));
-  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
-  const all = [...parts, ...central, new Uint8Array(e.buffer)], out = new Uint8Array(all.reduce((s, x) => s + x.length, 0));
-  let p = 0; for (const x of all) { out.set(x, p); p += x.length; }
-  return out;
+    off += 30 + name.length + n; count++;
+  };
+  const end = () => {
+    const cdSize = central.reduce((s, x) => s + x.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, count, true); e.setUint16(10, count, true); e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
+    return [...parts, ...central, new Uint8Array(e.buffer)];
+  };
+  return { add, end };
 }
 
 const x = s => String(s ?? "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -79,5 +90,5 @@ export function buildDocx(blocks, { title = "" } = {}) {
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${x(title)}</dc:title><dc:creator>Steward Helper</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`,
   };
   const enc = new TextEncoder();
-  return new Blob([zip(Object.entries(files).map(([name, s]) => ({ name, data: enc.encode(s) })))], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+  return new Blob(zip(Object.entries(files).map(([name, s]) => ({ name, data: enc.encode(s) }))), { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
 }

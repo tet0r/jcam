@@ -99,6 +99,7 @@ export function guideTopics(c) {
     </table>
     <p>Grievances under Articles 2 and 14 start at Formal Step A: tick <b>Filed directly at Formal Step A</b>. A <b>remand</b> goes under Remands with its date; enter the new step dates once it's back. Days are calendar days, and day one is the day after the event. Check your LMOU and any extension you agreed in writing.</p>
     <p><b>Due this week</b>, at the top of the Grievances tab, lists every deadline of your open grievances in the next 7 days, with overdue ones in red. Each open grievance also shows its next deadline.</p>
+    <p><b>Calendar</b>, next to List at the top, shows a month at a time: the deadlines still to meet and the step dates you've entered, such as a Formal A meeting or a hearing. Select one to open its grievance.</p>
     <h3>4. Build the file</h3>
     <ul>
       <li><b>Documents</b>: tick each one as you get it. Add your own with <b>Add a document</b>.</li>
@@ -110,6 +111,9 @@ export function guideTopics(c) {
     <p>The <b>Write-up</b> puts it all together. <b>Copy write-up</b>, or download it as <b>.docx</b> (Word) or <b>.txt</b>. Keep a dated copy for your file.</p>
     ${c.server ? `<p><b>PS Form 8190</b> fills in the USPS-NALC Joint Step A Grievance Form from the grievance: names, dates, issue, facts, your contentions and the remedy. It asks for a few things the grievance doesn't hold (phone, seniority date, EIN and so on). The form stays editable in any PDF reader, and anything too long for its box goes on a continuation sheet at the end.</p>` : ""}
     ${c.ai ? `<h3>Draft with Claude</h3><p><b>Suggest a draft</b> reads your facts and cited passages, searches the JCAM, and suggests an issue statement, contentions and remedy. It's a starting point: <b>check every line against your facts</b> before you use it.</p>` : ""}
+    <p><b>Case packet</b> puts the whole case in one .zip file to hand to whoever takes it at the next step: a cover sheet, the write-up, ${c.server ? "PS Form 8190, " : ""}the history${c.server ? " and the files you attached" : ""}. Untick anything you don't want in it. Your notes log stays out unless you tick it. The packet isn't encrypted, so share it only with people who need the case.</p>
+    <h3>History</h3>
+    <p>Each grievance keeps its own <b>History</b>: when a date, status or outcome changed and what it was before, files attached or deleted, passages cited, documents received, and each download. It's automatic, and you can't edit it in the app. Changes to the same field within 10 minutes count as one. Edits to the facts, contentions and so on are listed without the text. A grievance from before this was added starts its history at its next change.</p>
     <h3>6. Track it to the end</h3>
     <p>The <b>status</b> follows the step dates you enter, or set it yourself: Draft, Informal A, Formal A, Step B, Arbitration. When it's settled, withdrawn or closed, choose that status or press <b>Mark completed</b>. It moves to <b>Completed grievances</b>, where you can search it later or <b>Reopen</b> it.</p>
     <h3>Grievance settings</h3>

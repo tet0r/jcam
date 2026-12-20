@@ -291,12 +291,14 @@ export function guideTopics(c) {
     ${shot("twostep-on", "Two-step sign-in turned on in Settings", "Once it's on, manage it in Settings.")}
     <h3>Who can see what</h3>
     <ul>
-      <li>Your grievances, saved passages, and the LMOUs and forms you upload are <b>yours alone</b>. No one else can open them, including whoever runs the server.</li>
+      <li>Your grievances, members, saved passages, and the LMOUs and forms you upload are <b>yours alone</b>. No one else can open them, including whoever runs the server.</li>
       <li>Everything you keep here is <b>encrypted</b> on the server with a key of your own.</li>
       <li>The JCAM, manuals, resources, and the shared LMOUs and forms are the same for everyone.</li>
     </ul>
+    <h3>Using a shared computer</h3>
+    <p>Press <b>Sign out</b> in <b>Settings → Your account</b> when you're done. Your grievances, members and saved passages aren't kept in the browser after that, and any other tabs you left open go back to the sign-in page within about half a minute. Files you downloaded, such as write-ups, forms and case packets, stay on the computer: delete any you don't want left there.</p>
     <h3>Keep a copy</h3>
-    <p><b>Settings → Your data</b> has <b>Download my data</b>, which saves your grievances, saved passages and grievance settings to a file. <b>Import a file</b> brings them back. Files attached to grievances aren't in it: open and save any you need to keep.</p>
+    <p><b>Settings → Your data</b> has <b>Download my data</b>, which saves your grievances, members, saved passages and grievance settings to a file. <b>Import a file</b> brings them back. Files attached to grievances aren't in it: open and save any you need to keep.</p>
     ${shot("data", "Your data in Settings, with Download my data and Import a file", "Download a copy of your own data.")}`, c.accounts);
 
   add("settings", c.accounts ? "Settings" : "Settings and backups", `

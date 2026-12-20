@@ -293,7 +293,7 @@ export function guideTopics(c) {
     <p>Questions, a problem, or an idea? Press <b>Contact us</b> at the top of the page (the envelope on a phone). ${c.accounts ? "Your message goes to the Steward Helper team, and we'll reply to your account's email address." : "It opens your email program with a message to the Steward Helper team."}</p>
     ${shot("contact", "The Contact us window with a topic and a message box", "Pick a topic and write your message.")}
     <p>Please don't include grievants' personal details in messages.</p>
-    <p>You can come back to this guide any time from <b>Help</b>, in the menu or at the top of the page.</p>`);
+    <p>You can come back to this guide any time from <b>Help</b> in the menu, next to Settings (on a phone, press <b>More</b> first).</p>`);
 
   return T;
 }

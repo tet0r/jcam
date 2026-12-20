@@ -306,7 +306,6 @@ dialog.contact .cform{display:grid;gap:14px}dialog.contact label{display:grid;ga
 .scols span{flex:1;height:100%;display:flex;align-items:flex-end;min-width:2px}.scols span:hover{background:var(--panel)}
 .scols i{display:block;width:100%;background:var(--blue);border-radius:4px 4px 0 0}
 .scolx{display:flex;justify-content:space-between;margin-top:4px}
-.stab{width:100%;border-collapse:collapse;font-size:.9rem}.stab th,.stab td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}.stab th:last-child,.stab td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 
 /* ---------- help ---------- */
 .guide{display:grid;grid-template-columns:220px minmax(0,1fr);gap:40px;align-items:start}

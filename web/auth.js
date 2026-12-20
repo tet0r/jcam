@@ -286,10 +286,10 @@ function renderStats(el, r, days) {
   const peak = Math.max(1, ...daily.map(d => d.people));
   const fmt = d => new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
   const range = days ? `the last ${days} days` : "all time";
-  el.innerHTML = `<div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px"><p class="small mute" style="margin:0">How the app is used. Only counts are kept: never what people search for, write or upload. Counting started ${esc(fmt(r.since))}.</p>
+  el.innerHTML = `<div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px"><p class="small mute" style="margin:0">How the app is used. Totals only: never who did what, or what people search for, write or upload. Counting started ${esc(fmt(r.since))}.</p>
     <label class="small" style="display:flex;gap:6px;align-items:center">Show <select id="strange"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option><option value="0">All time</option></select></label></div>
     <div class="stiles">
-      <div class="stile"><b>${num(r.users)}</b><span>accounts</span></div>
+      <div class="stile"><b>${num(r.users)}</b><span>total users</span></div>
       <div class="stile"><b>${num(r.activeToday)}</b><span>active today</span></div>
       <div class="stile"><b>${num(r.active7)}</b><span>active this week</span></div>
       <div class="stile"><b>${num(r.active30)}</b><span>active in 30 days</span></div>
@@ -298,8 +298,6 @@ function renderStats(el, r, days) {
     <div class="scols" role="img" aria-label="People active each day, ${esc(range)}">${daily.map(d => `<span title="${esc(fmt(d.day))}: ${d.people} ${d.people === 1 ? "person" : "people"}, ${num(d.actions)} actions"><i style="height:${d.people ? Math.max(4, Math.round(d.people / peak * 100)) : 0}%"></i></span>`).join("")}</div>
     <div class="scolx small mute"><span>${esc(fmt(daily[0].day))}</span><span>peak ${peak} ${peak === 1 ? "person" : "people"}</span><span>${esc(fmt(daily[daily.length - 1].day))}</span></div>
     <h4>Most used features <span class="mute small">(${range})</span></h4>${barList(used, "Nothing used yet in this period.")}
-    <h4>Most visited sections <span class="mute small">(${range})</span></h4>${barList(pages, "No visits yet in this period.")}
-    <h4>Most active people <span class="mute small">(${range})</span></h4>
-    ${r.top && r.top.length ? `<table class="stab"><thead><tr><th>Person</th><th>Actions</th></tr></thead><tbody>${r.top.map(u => `<tr><td>${esc(u.name || u.email)}${u.name ? ` <span class="mute">${esc(u.email)}</span>` : ""}</td><td>${num(u.actions)}</td></tr>`).join("")}</tbody></table>` : `<p class="small mute">No one yet in this period.</p>`}`;
+    <h4>Most visited sections <span class="mute small">(${range})</span></h4>${barList(pages, "No visits yet in this period.")}`;
   el.querySelector("#strange").value = String(days);
 }

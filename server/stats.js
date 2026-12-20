@@ -1,4 +1,5 @@
-// Usage statistics for the admin: how often each feature is used per day, and who was active.
+// Usage statistics for the admin: how often each feature is used per day, and how many people were active.
+// The report holds totals only, never who did what. Account ids are kept per day just to count each person once.
 // Only counts are kept: no search words, grievance text, file names or page addresses.
 // Kept in stats.json beside users.json, outside the document store and backups.
 import fs from "node:fs/promises";
@@ -20,6 +21,8 @@ export async function openStats({ dataDir, log }) {
   let st = { since: day(), days: {} };
   try { const j = JSON.parse(await fs.readFile(file, "utf8")); if (j && typeof j.days === "object") st = { since: j.since || day(), days: j.days }; } catch { }
   let dirty = false, timer = null;
+  // Older versions also counted each person's actions; drop those counts.
+  for (const v of Object.values(st.days)) for (const u of Object.keys(v.u || {})) if (v.u[u] !== 1) { v.u[u] = 1; dirty = true; }
   const flush = async () => {
     if (!dirty) return; dirty = false;
     const cut = day(Date.now() - KEEP_DAYS * 86400000);
@@ -37,27 +40,24 @@ export async function openStats({ dataDir, log }) {
     n = Math.max(1, Math.min(50, Math.floor(+n) || 1));
     const d = st.days[day()] ||= { e: {}, u: {} };
     d.e[name] = (d.e[name] || 0) + n;
-    if (uid) d.u[uid] = (d.u[uid] || 0) + n;
+    if (uid) d.u[uid] = 1;
     later();
   };
 
-  // days: how many days back to count (0 = everything kept). users: [{id, name, email}] to label the most active.
+  // days: how many days back to count (0 = everything kept). users: how many accounts there are.
   const report = (days, users) => {
     const now = Date.now(), from = days > 0 ? day(now - (days - 1) * 86400000) : "";
-    const features = {}, perUser = {}, daily = [];
+    const features = {}, daily = [];
     const activeIn = n => { const s = new Set(), f = day(now - (n - 1) * 86400000); for (const [d, v] of Object.entries(st.days)) if (d >= f) for (const u of Object.keys(v.u)) s.add(u); return s.size; };
     for (const [d, v] of Object.entries(st.days).sort(([a], [b]) => a < b ? -1 : 1)) {
       if (d < from) continue;
       let total = 0;
       for (const [k, c] of Object.entries(v.e)) { features[k] = (features[k] || 0) + c; total += c; }
-      for (const [u, c] of Object.entries(v.u)) perUser[u] = (perUser[u] || 0) + c;
       daily.push({ day: d, actions: total, people: Object.keys(v.u).length });
     }
-    const byId = new Map(users.map(u => [u.id, u]));
-    const top = Object.entries(perUser).filter(([id]) => byId.has(id)).sort((a, b) => b[1] - a[1]).slice(0, 10)
-      .map(([id, actions]) => ({ name: byId.get(id).name || "", email: byId.get(id).email, actions }));
-    return { since: st.since, today: day(now), days, users: users.length, activeToday: activeIn(1), active7: activeIn(7), active30: activeIn(30), features, daily, top };
+    return { since: st.since, today: day(now), days, users, activeToday: activeIn(1), active7: activeIn(7), active30: activeIn(30), features, daily };
   };
   const forget = uid => { for (const v of Object.values(st.days)) if (v.u[uid]) { delete v.u[uid]; dirty = true; } later(); };
+  if (dirty) later();
   return { hit, report, forget, flush, flushSync, PAGE_EVENTS };
 }

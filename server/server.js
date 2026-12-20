@@ -642,7 +642,7 @@ export async function startServer({
         else if (p === "/api/admin/config" && req.method === "GET") out = acct.config();
         else if (p === "/api/admin/config" && req.method === "POST") { const b = await readJson(req); if (!isObj(b)) return send(res, 400, { code: "invalid_argument" }); out = await acct.setConfig(b); }
         else if (p === "/api/admin/test-email" && req.method === "POST") out = await acct.testEmail(me);
-        else if (p === "/api/admin/stats" && req.method === "GET") { const d = +url.searchParams.get("days"); out = [200, stats.report([7, 30, 90, 365].includes(d) ? d : 0, acct.list()[1])]; }
+        else if (p === "/api/admin/stats" && req.method === "GET") { const d = +url.searchParams.get("days"); out = [200, stats.report([7, 30, 90, 365].includes(d) ? d : 0, acct.list()[1].length)]; }
         else return send(res, 404, { code: "not_found" });
         return send(res, out[0], out[1]);
       }

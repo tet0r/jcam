@@ -5,7 +5,7 @@ import { STEPS, pDate } from "./deadlines.js";
 const SHORT = { title: "Title", status: "Status", grievant: "Grievant", craft: "Craft / status", station: "Installation / station", steward: "Steward", supervisor: "Supervisor", gnum: "Local grievance #", dIncident: "Date(s) of violation", dLearned: "Date learned" };
 const DATES = new Set(["dLearned"]);
 for (const s of STEPS) { for (const [k, l] of s.dates) { SHORT[k] = `${s.name}: ${l}`; DATES.add(k); } SHORT[s.out] = `${s.name}: outcome`; }
-const LONG = { issue: "Issue statement", facts: "Facts", contentions: "Union contentions", remedy: "Remedy requested" };
+const LONG = { issue: "Issue statement", facts: "Facts", contentions: "Union contentions", remedy: "Remedy requested", mgmtSays: "Management's contentions", mgmtAnswer: "Union's answer", mgmtOffer: "Management's settlement offers", unionOffer: "Union's settlement offers" };
 const SAME = 10 * 60000;   // changes to one field within 10 minutes are one entry
 const START = 3000;        // filling in a new grievance from a starter isn't a change
 const MAX = 500;            // a stored grievance can be 512 KB in all

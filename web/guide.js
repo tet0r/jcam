@@ -112,11 +112,15 @@ export function guideTopics(c) {
     <p>Open a grievance to work on it. The bar at the top shows which step it's at. Everything saves by itself as you type.</p>
     ${shot("griev-details", "An open grievance with the step bar, the details and the time limits", "The details on the left, the steps and time limits on the right.")}
     <ul>
-      <li><b>Details</b>: grievant, craft, station, steward, supervisor and grievance number, as they should appear on the form. Select the title to change it.</li>
+      <li><b>Details</b>: grievant, craft, station, steward, supervisor and grievance number, as they should appear on the form. Enter the name of someone in <b>Members</b> and their details are filled in. Select the title to change it.</li>
       <li><b>Issue statement</b>: phrase it as a question (“Did management violate Article 8 when…”).</li>
       <li><b>Facts</b>: who, what, when, where. Keep them specific and provable.</li>
       <li><b>Union contentions</b> and <b>Remedy requested</b>: one per line.</li>
     </ul>
+    <h3>Management's side</h3>
+    <p>Keep what management says apart from your own case: their contentions, your answer to them, and any settlement offers from either side${c.server ? ", with the files they gave you" : ""}. None of it goes in the write-up or on PS Form 8190.</p>
+    ${shot("griev-mgmt", "Management's contentions, the union's answer and the settlement offers", "Their side, and your answer to it.")}
+    <p>Your answer is a good start for additions and corrections, which the union can send with its appeal to Step B.</p>
     <h3>Cited passages</h3>
     <p>Everything you add with <b>+ Grievance</b> is listed here, ready to quote. <b>Suggested JCAM passages</b>, lower on the right, offers more that fit: press <b>Cite</b> to add one.</p>
     ${shot("griev-cites", "Two cited passages inside a grievance", "Cited passages, each with its article and page.")}
@@ -127,7 +131,7 @@ export function guideTopics(c) {
     <p>Press <b>Information request</b> under the write-up for a letter asking for the documents still on your list. Edit it, then copy it or download it as Word. Keep a dated copy.</p>
     ${shot("griev-info", "An information request letter ready to copy", "The letter lists what you haven't ticked yet.")}
     ${c.server ? `<h3>Files</h3>
-    <p>Attach statements, management's replies and photos to the grievance. Only you can open them${c.accounts ? ", and they're stored encrypted" : ""}.</p>
+    <p>Attach statements, records and photos to the grievance. Files from management have their own place under <b>Management's side</b>, and <b>Move</b> switches a file from one side to the other. Only you can open them${c.accounts ? ", and they're stored encrypted" : ""}.</p>
     ${shot("griev-files", "A statement attached to a grievance", "Files attached to this grievance.")}` : ""}
     <h3>Notes log</h3>
     <p>Write a dated note for each thing that happens (“Asked for the clock rings; supervisor said Friday”). Notes are for you only and never go in the write-up.</p>
@@ -166,10 +170,10 @@ export function guideTopics(c) {
     <p>The <b>Write-up</b> puts the whole case together as you type. <b>Copy write-up</b>, or download it as <b>.docx</b> (Word) or <b>.txt</b>. Keep a dated copy for your file.</p>
     ${shot("griev-writeup", "The finished write-up with its download buttons", "The write-up, and everything you can make from it.")}
     ${c.server ? `<h3>PS Form 8190</h3>
-    <p>Fills in the USPS-NALC Joint Step A Grievance Form from the grievance: names, dates, issue, facts, contentions and remedy. It asks for a few things the grievance doesn't hold, such as phone, seniority date and EIN. You can still edit the form in any PDF reader, and anything too long for its box goes on a continuation sheet at the end.</p>
+    <p>Fills in the USPS-NALC Joint Step A Grievance Form from the grievance: names, dates, issue, facts, contentions and remedy. It asks for a few things the grievance doesn't hold, such as phone, seniority date and EIN. For someone in <b>Members</b> they're already filled in. Leave the box at the bottom ticked to save them for next time. You can still edit the form in any PDF reader, and anything too long for its box goes on a continuation sheet at the end.</p>
     ${shot("griev-8190", "The window that asks for the last details for PS Form 8190", "Add what you have. You can leave the rest blank.")}` : ""}
     <h3>Case packet</h3>
-    <p>Puts the whole case in one .zip file to hand to whoever takes it at the next step: a cover sheet, the write-up, ${c.server ? "PS Form 8190, " : ""}the history${c.server ? " and the files you attached" : ""}. Untick anything you don't want in it. Your notes log stays out unless you tick it.</p>
+    <p>Puts the whole case in one .zip file to hand to whoever takes it at the next step: a cover sheet, the write-up, ${c.server ? "PS Form 8190, " : ""}management's side, the history${c.server ? " and the files you attached" : ""}. Untick anything you don't want in it. Your notes log and any settlement offers stay out unless you tick them. Leave the offers out if the case is going to arbitration.</p>
     ${shot("griev-packet", "The Case packet window with a tick box for each part", "Choose what goes in the packet.")}
     ${tip("The packet isn't encrypted, so share it only with people who need the case.")}
     <h3>Export a spreadsheet</h3>
@@ -181,6 +185,22 @@ export function guideTopics(c) {
       ${c.accounts ? `<li><b>Email reminders</b>: an email a day or two before a deadline, if your server has email set up. It gives only the due dates and a link, never a grievance's title, names or details.</li>` : ""}
     </ul>
     ${shot("griev-settings", "Grievance settings with a number format and reminders", "Grievance settings.")}`);
+
+  add("members", "Grievances: members and trends", `
+    <h3>Members</h3>
+    <p>Save a member's details once, and stop typing them on every grievance. Press <b>Members</b> at the top of Grievances, then <b>Add a member</b>: name, craft, station, phone, seniority date, EIN and finance number. Leave out anything you don't need.</p>
+    ${shot("griev-members", "The Members list with two saved members", "Your saved members, and how many grievances each has.")}
+    <ul>
+      <li>On a grievance, enter a saved name as the <b>Grievant</b>, or press <b>Choose a saved member</b>. The rest is filled in${c.server ? ", there and on PS Form 8190" : ""}.</li>
+      <li>Change the grievant to someone else and the first person's details come off.</li>
+      <li><b>From your grievances</b> lists grievants you haven't saved yet. Select one to save what you've already entered.</li>
+      <li>Select a member to change their details, open one of their grievances, or delete them. Grievances you've already filled in stay as they are.</li>
+    </ul>
+    <h3>Trends</h3>
+    <p>Press <b>Trends</b> to see what keeps coming up in your own grievances: by article, supervisor, station and how they ended. <b>Repeat issues</b> shows the same article and supervisor more than once, which can help you show a pattern. Select any row to list its grievances.</p>
+    ${shot("griev-trends", "Trends with repeat issues, results, articles, supervisors and stations", "Patterns in your own grievances.")}
+    <p>Trends works best when you fill in the supervisor, the station and the outcome of each step.</p>
+    ${tip(`Members and trends are private to you${c.accounts ? ". Saved members are stored encrypted, and trends are worked out in your browser" : ""}.`)}`);
 
   add("ai", "Using AI (optional)", `
     <p>Everything in Steward Helper works without AI. If you'd like a written analysis or a first draft, there are two ways to get one.</p>
@@ -204,7 +224,7 @@ export function guideTopics(c) {
     <p>Once your key is in, <b>Enhanced Search</b> appears in the search box and on Research. Describe what happened and press it to get an analysis with the results: which provisions apply, what the union would argue, and what facts to pin down. Pressing Enter in the search box always runs the normal search.</p>
     ${shot("ai-research", "A written analysis above the research results", "An analysis, with a link to each passage it relies on.")}
     <h3>Suggest a draft</h3>
-    <p>In a grievance, <b>Suggest a draft</b> reads your facts and cited passages and suggests an issue statement, contentions and remedy. Use one part, or all of it.</p>
+    <p>In a grievance, <b>Suggest a draft</b> reads your facts, management's contentions and your cited passages, and suggests an issue statement, contentions and remedy. Use one part, or all of it.</p>
     ${shot("ai-draft", "A suggested issue statement, contentions and remedy", "Nothing changes in your grievance until you choose to use it.")}
     <h3>Check everything</h3>
     <p>Either way, the Articles, M-numbers and C-numbers in the answer are checked against the library, and any that aren't there are removed. AI can still be wrong, so check every line against the contract and your facts. Your text is sent to the AI company only when you press one of these buttons.</p>`);

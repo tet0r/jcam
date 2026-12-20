@@ -59,9 +59,12 @@ The app shows a notice when a new version is out.
   - A date and outcome for each step (Informal Step A, Formal Step A, Step B, arbitration, remands). Every Article 15 time limit is worked out from the real dates, and the status follows them.
   - **Due this week**: every open grievance's deadlines in the next 7 days, overdue ones flagged.
   - A dated notes log, and files attached to each grievance (statements, management's replies, photos), private to the person who attached them.
+  - **Members**: save a member's details once (craft, station, phone, seniority date, EIN, finance number). Entering their name as the grievant fills in the rest, on the grievance and on PS Form 8190.
+  - **Management's side**: their contentions, your answer, settlement offers from both sides and the files they gave you, kept apart from the union's case and out of the write-up.
+  - **Trends**: patterns in your own grievances by article, supervisor, station and result, with repeat issues picked out. Worked out in your browser and seen only by you.
   - **Calendar**: a month view of every open grievance's deadlines still to meet and the step dates entered.
   - **History**: each grievance records its own changes (dates, status, files, citations, downloads) with the time, kept and encrypted with the grievance.
-  - **Case packet**: one .zip with a cover sheet, the write-up, PS Form 8190, the history and the attached files, to hand to the next step's representative. The notes log is left out unless you tick it. The .zip itself is not encrypted.
+  - **Case packet**: one .zip with a cover sheet, the write-up, PS Form 8190, management's side, the history and the attached files, to hand to the next step's representative. The notes log and settlement offers are left out unless you tick them. The .zip itself is not encrypted.
   - Grievance numbers in your branch's format (e.g. 2026-014), given automatically if you like.
   - Download the finished write-up as .docx or .txt, or fill in **PS Form 8190** (the Joint Step A form) from it.
   - Export every grievance as a spreadsheet (CSV), and the upcoming deadlines as calendar entries (.ics) for a phone.
@@ -123,6 +126,7 @@ If the key is missing or wrong, the server won't start rather than risk damaging
 | `JCAM_DATA` | `/data` | Where everything is stored |
 | `JCAM_PASSWORD` | – | An extra shared password the browser asks for before the sign-in page (any username). Not needed with accounts; leave it unset. |
 | `JCAM_USER_QUOTA_MB` | `1024` | How much each member can upload (their own LMOUs and forms). Admins aren't limited. |
+| `JCAM_USER_DOCS_MB` | `64` | How much each person's grievances, members and other saved records can take up. |
 | `JCAM_SECRET_KEY` | – | The master key for encryption, at least 20 characters. See [Encryption](#encryption-docker). Keep a copy: data can't be opened without it. |
 | `JCAM_SECRET_KEY_FILE` | – | Instead of `JCAM_SECRET_KEY`: a file holding the key, such as a Docker secret (`/run/secrets/…`). |
 | `TZ` | UTC | Time zone used for the daily counts in Statistics, e.g. `America/Los_Angeles` |

@@ -76,6 +76,9 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
     return u;
   };
 
+  // Whether a session still works, without counting as a visit (so an idle open page doesn't keep it alive).
+  const live = raw => { const s = raw && store.sessions[hashOf(raw)], u = s && s.exp > Date.now() && store.users[s.uid]; return !!u && !u.disabled; };
+
   // ---- two-step sign-in ----
   // u.tfa = { at, s, last }: s holds the authenticator secret and the hashed backup codes, encrypted with the person's
   // own key; last is the newest code used. If s can't be opened, no code works (an admin can turn it off): never skipped.
@@ -167,7 +170,7 @@ export async function openAccounts({ dataDir, settings, saveSettings, log, onUse
   };
 
   return {
-    needSetup, announceSetup, userFor, pub, mailReady,
+    needSetup, announceSetup, userFor, live, pub, mailReady,
     // Deadline reminders (see reminders.js): who can get one, and the email itself. It carries no grievance details.
     reminderIds: () => users().filter(u => u.verified && !u.disabled).map(u => u.id),
     async remind(id, dates) {

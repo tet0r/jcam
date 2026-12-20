@@ -8,6 +8,7 @@ import { buildDocx, zipBlob } from "./docx-writer.js";
 import { snapshot, record, addEvent, histText } from "./history.js";
 import { packetNamer } from "./packet.js";
 import { guideTopics } from "./guide.js";
+import { trends } from "./trends.js";
 
 {
 // ---------- theme: light / dark / system ----------
@@ -513,18 +514,50 @@ $("#sres").addEventListener("click", e => { const a = e.target.closest("[data-si
 
 // ---------- persistence for private lists (grievances, saved) ----------
 // watch: { seen(item): it was loaded, put(item): it is about to be stored }
+// On a server with accounts the browser keeps nothing between visits: someone else may sign in here next. Only changes
+// that haven't reached the server yet are held, for this tab and this account, until they're saved.
+const PRIVATE = [];
+let owner = null; // the account signed in, on a server with accounts
+const SS = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { if (v) sessionStorage.setItem(k, JSON.stringify(v)); else sessionStorage.removeItem(k); } catch (e) { } }
+};
+function forgetDevice() { for (const L of PRIVATE) try { localStorage.removeItem(L.key); } catch (e) { } } // left by older versions
+function privateFor(uid) { owner = uid; forgetDevice(); for (const L of PRIVATE) L.own(); }
+async function privateSignOut() { // save what's waiting; if something can't be saved, it's the person's choice
+  await Promise.all(PRIVATE.flatMap(L => [...L.unsaved].map(L.push)));
+  return !PRIVATE.some(L => L.unsaved.size) || confirm("Your last changes couldn't be saved to your account. Sign out anyway and lose them?");
+}
+function privateSignedOut() { for (const L of PRIVATE) SS.set(L.key, null); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") for (const L of PRIVATE) L.flush(); });
 function privateList(name, onChange, watch = {}) {
   const key = "jcam." + name;
-  const L = { items: new Map(Object.entries(LS.get(key, {}))), cloud: null, timers: {} };
+  const L = { key, items: new Map(Object.entries(LS.get(key, {}))), cloud: null, timers: {}, unsaved: new Set(), ready: true };
   const seen = it => { if (watch.seen) watch.seen(it); };
+  PRIVATE.push(L);
   L.items.forEach(seen);
   L.all = () => [...L.items.values()];
-  L.persistLocal = () => LS.set(key, Object.fromEntries(L.items));
-  L.put = (it, delay = 0) => {
-    it.updated = Date.now(); L.items.set(it.id, it); if (watch.put) watch.put(it); L.persistLocal();
-    if (L.cloud) { clearTimeout(L.timers[it.id]); L.timers[it.id] = setTimeout(() => L.cloud.doc(it.id).set(JSON.parse(JSON.stringify(it))).catch(err => toast("Not saved to your account: " + (err.code || "error"))), delay); }
+  L.persistLocal = () => {
+    if (!owner) { LS.set(key, Object.fromEntries(L.items)); return; }
+    const left = [...L.items].filter(([id]) => L.unsaved.has(id)); SS.set(key, left.length ? { owner, items: Object.fromEntries(left) } : null);
   };
-  L.del = id => { L.items.delete(id); L.persistLocal(); if (L.cloud) L.cloud.doc(id).delete().catch(() => { }); };
+  L.own = () => { // start empty, apart from this account's own unsaved changes
+    const kept = SS.get(key); L.items.clear(); L.unsaved.clear(); L.ready = false;
+    if (kept && kept.owner === owner) for (const [id, it] of Object.entries(kept.items || {})) { seen(it); L.items.set(id, it); L.unsaved.add(id); }
+    L.persistLocal();
+  };
+  L.push = id => {
+    clearTimeout(L.timers[id]); delete L.timers[id]; const it = L.items.get(id); if (!it || !L.cloud) return Promise.resolve();
+    const at = it.updated;
+    return L.cloud.doc(id).set(JSON.parse(JSON.stringify(it))).then(() => { const now = L.items.get(id); if (!now || now.updated === at) { L.unsaved.delete(id); if (owner) L.persistLocal(); } },
+      err => toast("Not saved to your account: " + (err.code === "quota_exceeded" ? err.message : err.code || "error")));
+  };
+  L.flush = () => Promise.all(Object.keys(L.timers).map(L.push));
+  L.put = (it, delay = 0) => {
+    it.updated = Date.now(); L.items.set(it.id, it); L.unsaved.add(it.id); if (watch.put) watch.put(it); L.persistLocal();
+    if (L.cloud) { clearTimeout(L.timers[it.id]); L.timers[it.id] = setTimeout(() => L.push(it.id), delay); }
+  };
+  L.del = id => { clearTimeout(L.timers[id]); delete L.timers[id]; L.unsaved.delete(id); L.items.delete(id); L.persistLocal(); if (L.cloud) L.cloud.doc(id).delete().catch(() => { }); };
   L.attach = col => {
     L.cloud = col; let first = true;
     col.onSnapshot(snap => {
@@ -532,11 +565,11 @@ function privateList(name, onChange, watch = {}) {
       const remote = new Map(snap.docs.map(d => [d.id, { ...d.data() }]));
       if (first) { // move anything saved only on this device into the account
         first = false;
-        for (const [id, it] of L.items) if (!remote.has(id)) col.doc(id).set(JSON.parse(JSON.stringify(it))).catch(() => { });
-        for (const [id, it] of L.items) if (!remote.has(id)) remote.set(id, it);
+        for (const [id, it] of L.items) if (!remote.has(id) || (L.unsaved.has(id) && (it.updated || 0) > (remote.get(id).updated || 0))) { remote.set(id, it); L.push(id); } else L.unsaved.delete(id);
+        L.ready = true;
       }
       for (const [id, it] of remote) { const mine = L.items.get(id); if (mine !== it && (!mine || (it.updated || 0) >= (mine.updated || 0))) { seen(it); L.items.set(id, it); } }
-      for (const id of [...L.items.keys()]) if (!remote.has(id)) L.items.delete(id);
+      for (const id of [...L.items.keys()]) if (!remote.has(id) && !L.unsaved.has(id)) L.items.delete(id);
       L.persistLocal(); onChange && onChange(true);
     }, () => { });
   };
@@ -575,7 +608,7 @@ function renderSaved() {
     <div class="snip">${esc(s.text.length > 600 ? s.text.slice(0, 600) + "…" : s.text)}</div></div>
     <label class="fld"><span>Your note</span><textarea data-note style="min-height:60px">${esc(s.note || "")}</textarea></label>
     <div class="row" style="margin-top:8px"><a class="btn sm" href="${passageHref(s)}">Open</a><button class="btn sm" data-a="quote">Copy quote</button><button class="btn sm" data-a="griev">+ Grievance</button><button class="btn sm" data-a="del">Remove</button></div></div>`).join("")
-    : `<div class="empty">Nothing saved yet. While reading, tap a paragraph and choose ☆ Save.</div>`;
+    : !SAVED.ready ? `<p class="mute">Loading…</p>` : `<div class="empty">Nothing saved yet. While reading, tap a paragraph and choose ☆ Save.</div>`;
 }
 $("#savedList").addEventListener("input", e => { if (!e.target.matches("[data-note]")) return; const id = e.target.closest("[data-id]").dataset.id, s = SAVED.items.get(id); if (s) { s.note = e.target.value; SAVED.put(s, 800); } });
 $("#savedList").addEventListener("click", e => {
@@ -765,8 +798,9 @@ function renderGriev(fromRemote) {
   const w = $("#gwrap");
   const list = GRV.all().sort((a, b) => b.updated - a.updated);
   if (fromRemote && w.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) { // keep the field being typed in
-    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list.filter(g => !isDone(g))); const dn = $("#gdone"); if (dn) dn.innerHTML = gDoneHtml(list); const du = $("#gdue"); if (du) du.innerHTML = dueHtml(list); return;
+    const lst = $("#glist"); if (lst) lst.innerHTML = gListHtml(list.filter(g => !isDone(g))); const ml = $("#memlist"); if (ml) ml.innerHTML = peopleListHtml(); const dn = $("#gdone"); if (dn) dn.innerHTML = gDoneHtml(list); const du = $("#gdue"); if (du) du.innerHTML = dueHtml(list); return;
   }
+  if (!GRV.ready) { w.innerHTML = `<h2>Grievances</h2><p class="mute">Loading…</p>`; return; } // the account's list is on its way
   if (gCur && !GRV.items.has(gCur)) gCur = null;
   const g = gCur ? GRV.items.get(gCur) : null;
   if (!g) {
@@ -775,6 +809,8 @@ function renderGriev(fromRemote) {
       w.innerHTML = `${gHead()}<div id="gcal">${calHtml(list)}</div>${S.downloads ? `<div class="row"><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button></div>` : ""}`;
       return;
     }
+    if (gView === "people") { w.innerHTML = `${gHead()}<div id="gpeople">${peopleHtml()}</div>`; return; }
+    if (gView === "trends") { w.innerHTML = `${gHead()}<div id="gtrends">${trendsHtml(list)}</div>`; return; }
     w.innerHTML = `${gHead()}<p class="lede">Your grievances are saved to your account${S.db ? "" : " (on this device until your account storage connects)"} and are private to you.</p>
       <div class="grid2"><div><div id="gdue">${dueHtml(list)}</div><h3>Open grievances</h3><div class="list" id="glist">${gListHtml(list.filter(g => !isDone(g)))}</div><div id="gdone">${gDoneHtml(list)}</div>
         <div class="row" style="margin-top:20px">${S.downloads ? `<button class="btn sm" data-a="csv" title="Every grievance, open and completed, as a spreadsheet">Export spreadsheet</button><button class="btn sm" data-a="ics" title="Upcoming deadlines of open grievances, for your phone or computer calendar">Export deadlines to calendar</button>` : ""}<button class="btn sm" data-a="gset">Grievance settings</button></div></div>
@@ -788,13 +824,14 @@ function renderGriev(fromRemote) {
   <input type="text" data-f="title" value="${esc(g.title)}" aria-label="Grievance title" class="gtitle">
   ${gSteps(g)}
   <div class="grid2"><div>
-    <div class="card"><h3>Details</h3><div class="form">${gField("Grievant", "grievant", g)}${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}<label>Local grievance #<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" data-f="gnum" value="${esc(g.gnum || "")}" style="flex:1;min-width:0">${!g.gnum && gPrefs().fmt ? `<button class="btn sm" data-a="num" title="Use the next number: ${esc(peekNumber())}">Next #</button>` : ""}</span></label>${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}</div></div>
+    <div class="card"><h3>Details</h3><div class="form"><label>Grievant<input type="text" data-f="grievant" value="${esc(g.grievant || "")}" list="gnames" autocomplete="off"></label>${gField("Craft / status", "craft", g)}${gField("Installation / station", "station", g)}${gField("Steward", "steward", g)}${gField("Supervisor", "supervisor", g)}<label>Local grievance #<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" data-f="gnum" value="${esc(g.gnum || "")}" style="flex:1;min-width:0">${!g.gnum && gPrefs().fmt ? `<button class="btn sm" data-a="num" title="Use the next number: ${esc(peekNumber())}">Next #</button>` : ""}</span></label>${gField("Date(s) of violation", "dIncident", g)}${gField("Date learned", "dLearned", g, "date")}</div><datalist id="gnames">${nameOptions()}</datalist><div id="gmem">${memHtml(g)}</div></div>
     <div class="card"><h3>The case</h3>${gArea("Issue statement", "issue", g, "Phrase it as a question", 4)}
     ${gArea("Facts", "facts", g, "Who, what, when, where — specific and provable", 7)}
     ${gArea("Union contentions", "contentions", g, "Why it violates the contract, citing the passages below", 9)}
     <div class="fld"><span>Cited passages <span class="mute small" style="font-weight:400">${g.cites.length} — add from the reader, Saved, or the suggestions</span></span>
       ${g.cites.map((c, i) => `<div class="pass"><div class="meta"><span>${esc(c.src === "l" || c.src === "m" ? citeOf(c) : `${c.ref ? "Art. " + c.ref + " · " : ""}p. ${c.pg}`)}</span><button class="btn sm" data-uncite="${i}">Remove</button></div>${esc(c.text.length > 500 ? c.text.slice(0, 500) + "…" : c.text)}</div>`).join("") || `<div class="empty" style="padding:14px">No passages cited yet.</div>`}</div>
     ${gArea("Remedy requested", "remedy", g, "One per line", 5)}</div>
+    ${mgmtHtml(g)}
     <div class="card"><h3>Notes log <span class="mute small" style="font-weight:400">private: not in the write-up</span></h3>
       <div class="row"><input type="date" id="logd" value="${dayKey(new Date())}" aria-label="Date of the note" style="width:auto"><input type="text" id="lognew" placeholder="What happened? e.g. Asked for the clock rings; supervisor said Friday" style="flex:1 1 200px"><button class="btn" data-a="log">Add</button></div>
       <div id="glog">${logHtml(g)}</div></div>
@@ -805,9 +842,9 @@ function renderGriev(fromRemote) {
     <div class="card"><h3 style="margin-top:0">Steps and time limits</h3><div class="dl" id="gdl">${dlHtml(dls)}</div>
       <div id="gsteps">${stepsHtml(g)}</div>
       <p class="mute small">From Article 15.2${g.tpl === "safety" ? " and 14.2" : ""}. Days are calendar days; day one is the day after the event. Check your LMOU and any extensions agreed in writing.</p></div>
-    ${S.assets && SH ? `<div class="card"><h3 style="margin-top:0">Files</h3><p class="mute small" style="margin-top:0">Statements, management's replies, photos. Only you can open them${SH.health && SH.health.flavor !== "desktop" ? ", and they're stored encrypted" : ""}.</p><div id="gfiles">${filesHtml(g)}</div><label class="btn sm" style="cursor:pointer;margin-top:8px">Attach files<input type="file" id="gfile" multiple hidden></label></div>` : ""}
+    ${S.assets && SH ? `<div class="card"><h3 style="margin-top:0">Files</h3><p class="mute small" style="margin-top:0">Statements, records, photos. Only you can open them${SH.health && SH.health.flavor !== "desktop" ? ", and they're stored encrypted" : ""}.</p><div id="gfiles">${filesHtml(g)}</div><p class="mute small" id="gfnote" style="margin:8px 0 0">${filesNote(g)}</p><label class="btn sm" style="cursor:pointer;margin-top:8px">Attach files<input type="file" id="gfile" multiple hidden></label></div>` : ""}
     <div class="card"><h3 style="margin-top:0">History</h3><p class="mute small" style="margin-top:0">Kept automatically: dates, status, files, citations, edits and downloads.</p><div id="ghist" data-id="${esc(g.id)}">${histHtml(g)}</div></div>
-    <div class="card"><h3 style="margin-top:0">Draft with ${S.sample ? aiName() : "AI"}</h3><p class="small mute">${S.sample ? aiName() : "AI"} reads your facts, the passages you cited, and searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p>${S.sample ? `<button class="btn pri" data-a="ai">Suggest a draft</button> ` : ""}<button class="btn" data-a="aicopy">Copy for AI</button><p class="small mute" style="margin-bottom:0">${S.sample ? "" : SH ? `Add your own Claude, ChatGPT or Gemini API key in <a href="#settings">Settings</a> to draft right here. ` : ""}<b>Copy for AI</b> works with any chatbot and needs no key.</p></div>
+    <div class="card"><h3 style="margin-top:0">Draft with ${S.sample ? aiName() : "AI"}</h3><p class="small mute">${S.sample ? aiName() : "AI"} reads your facts, management's contentions and the passages you cited, searches the JCAM, then suggests an issue statement, contentions and remedy for you to review.</p>${S.sample ? `<button class="btn pri" data-a="ai">Suggest a draft</button> ` : ""}<button class="btn" data-a="aicopy">Copy for AI</button><p class="small mute" style="margin-bottom:0">${S.sample ? "" : SH ? `Add your own Claude, ChatGPT or Gemini API key in <a href="#settings">Settings</a> to draft right here. ` : ""}<b>Copy for AI</b> works with any chatbot and needs no key.</p></div>
     <div class="card"><h3 style="margin-top:0">${esc(t.name)}</h3><b class="small">Facts to pin down</b><ul class="small" style="padding-left:18px;margin:6px 0 12px">${t.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
       <b class="small">Documents (check the ones you have)</b>${g.docs.map((d, i) => `<label class="chk"><input type="checkbox" data-doc="${i}"${d.done ? " checked" : ""}><span>${esc(d.t)}</span></label>`).join("")}
       <div class="row" style="margin-top:6px"><input type="text" id="newdoc" placeholder="Add a document" style="flex:1"><button class="btn sm" data-a="adddoc">Add</button></div></div>
@@ -884,8 +921,123 @@ function logHtml(g) {
   const L = (g.log || []).map((e, i) => ({ ...e, i })).sort((a, b) => (b.d || "").localeCompare(a.d || "") || b.i - a.i);
   return L.length ? L.map(e => `<div class="logi"><span><b>${esc(usDate(e.d) || "—")}</b> ${esc(e.t)}</span><button class="btn sm" data-unlog="${e.i}" aria-label="Delete note">×</button></div>`).join("") : `<p class="mute small" style="margin:6px 0 0">No notes yet.</p>`;
 }
-function filesHtml(g) {
-  return (g.files || []).length ? `<div class="list">${g.files.map((f, i) => `<div class="logi"><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="mute small">${fmtSize(f.size || 0)}</span><button class="btn sm" data-unfile="${i}" aria-label="Delete ${esc(f.name)}">×</button></div>`).join("")}</div>` : `<p class="mute small" style="margin:0">No files yet.</p>`;
+// Files are the union's unless marked as management's (side: "m").
+const fileUrl = f => /^\/?_blob\/[\w-]+$/.test(f.url || "") ? f.url : "#grievances"; // only files on this server, whatever an imported backup says
+function filesHtml(g, side = "") {
+  const L = (g.files || []).map((f, i) => [f, i]).filter(([f]) => (f.side || "") === side), to = side ? "the union's files" : "management's side";
+  return L.length ? `<div class="list">${L.map(([f, i]) => `<div class="logi"><a href="${esc(fileUrl(f))}" target="_blank" rel="noopener">${esc(f.name)}</a><span class="mute small">${fmtSize(f.size || 0)}</span><button class="btn sm" data-sidefile="${i}" title="Move to ${to}" aria-label="Move ${esc(f.name)} to ${to}">Move</button><button class="btn sm" data-unfile="${i}" aria-label="Delete ${esc(f.name)}">×</button></div>`).join("")}</div>` : `<p class="mute small" style="margin:0">No files yet.</p>`;
+}
+const filesNote = g => { const n = (g.files || []).filter(f => f.side === "m").length; return n ? `${n} more under Management's side.` : ""; };
+function drawFiles(g) { for (const [id, html] of [["#gfiles", filesHtml(g)], ["#gmfiles", filesHtml(g, "m")], ["#gfnote", filesNote(g)]]) { const el = $(id); if (el) el.innerHTML = html; } }
+// ---- management's side of the case, kept apart from the union's ----
+function mgmtHtml(g) {
+  return `<div class="card" id="gmgmt"><h3>Management's side <span class="mute small" style="font-weight:400">not in the write-up</span></h3>
+    ${gArea("Management's contentions", "mgmtSays", g, "What they say happened, and why", 5)}
+    ${gArea("Union's answer", "mgmtAnswer", g, "Point by point. Useful for additions and corrections at Step B", 5)}
+    <div class="two">${gArea("Management's settlement offers", "mgmtOffer", g, "", 3)}${gArea("Union's settlement offers", "unionOffer", g, "", 3)}</div>
+    ${S.assets && SH ? `<div class="fld"><span>Management's files</span><div id="gmfiles">${filesHtml(g, "m")}</div><div><label class="btn sm" style="cursor:pointer;color:var(--ink)">Attach management's files<input type="file" id="gmfile" multiple hidden></label></div></div>` : ""}</div>`;
+}
+const hasMgmt = g => !!((g.mgmtSays || "").trim() || (g.mgmtAnswer || "").trim()), hasOffers = g => !!((g.mgmtOffer || "").trim() || (g.unionOffer || "").trim());
+// ---- members: the details you'd otherwise type again for each grievance ----
+const PEOPLE = privateList("people", () => { if (view === "griev" && !gCur && gView === "people") renderGriev(true); });
+const memKey = s => String(s || "").toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+const isGroup = s => /^(the )?(union|class( action)?|nalc\b.*|branch\b.*|all\b.*|various|multiple|several)$/i.test(String(s || "").trim());
+const memberNamed = name => { const k = memKey(name); return k ? PEOPLE.all().find(m => memKey(m.name) === k) || null : null; };
+const MEM_OWN = ["phone", "seniority", "status", "ein"]; // one person's own details, never left behind for another
+const nameOptions = () => PEOPLE.all().map(m => `<option value="${esc(m.name)}">`).join("");
+const memLine = m => [m.craft || m.status, m.station, m.phone].filter(Boolean).join(" · ");
+const grievancesOf = m => GRV.all().filter(g => memKey(g.grievant) === memKey(m.name)).sort((a, b) => b.updated - a.updated);
+const memFromGrievance = g => { const x = g.f8190 || {}; return { name: (g.grievant || "").trim(), craft: g.craft, station: g.station, ...Object.fromEntries([...MEM_OWN, "finance"].filter(k => x[k]).map(k => [k, x[k]])) }; };
+const memFromMember = m => Object.fromEntries([...MEM_OWN, "finance"].filter(k => m[k]).map(k => [k, m[k]]));
+function memHtml(g) {
+  const m = memberNamed(g.grievant), name = (g.grievant || "").trim(), inner = m && g.member === m.id ? `<span class="small mute" style="flex:1 1 200px">Filled in from <b>${esc(m.name)}</b> in Members.</span><button class="btn sm" data-mem="${esc(m.id)}">Edit member</button>`
+    : (m ? `<button class="btn sm" data-a="memuse">Fill in from Members</button>` : PEOPLE.items.size ? `<button class="btn sm" data-a="mempick">Choose a saved member</button>` : "") + (name && !m && !isGroup(name) ? `<button class="btn sm" data-a="memsave">Save ${esc(name.length > 30 ? name.slice(0, 29) + "…" : name)} to Members</button>` : "");
+  return inner ? `<div class="row" style="margin-top:12px">${inner}</div>` : "";
+}
+function dropMember(g) { // the grievant is now someone else: take the last person's details off
+  const x = g.f8190; if (x) { for (const k of MEM_OWN) delete x[k]; if (!Object.keys(x).length) delete g.f8190; }
+  const was = PEOPLE.items.get(g.member); if (was) for (const k of ["craft", "station"]) if (was[k] && g[k] === was[k]) g[k] = "";
+  delete g.member;
+}
+function useMember(g, m) {
+  g.member = m.id; g.grievant = m.name; for (const k of ["craft", "station"]) if (m[k]) g[k] = m[k];
+  const x = { ...(g.f8190 || {}) }; for (const k of MEM_OWN) if (m[k]) x[k] = m[k]; else delete x[k];
+  if (m.finance) x.finance = m.finance;
+  if (Object.keys(x).length) g.f8190 = x; else delete g.f8190;
+  GRV.put(g); drawMember(g); toast(`Filled in from ${m.name}`);
+}
+function drawMember(g) { // in place, so the field being typed in keeps the cursor
+  if (gCur !== g.id || !$("#gmem")) return;
+  for (const k of ["grievant", "craft", "station"]) { const i = $(`#gwrap [data-f="${k}"]`); if (i && i.value !== (g[k] || "")) i.value = g[k] || ""; }
+  $("#gmem").innerHTML = memHtml(g); $("#gnames").innerHTML = nameOptions(); $("#gout").textContent = assemble(g);
+}
+function memChanged() { const g = GRV.items.get(gCur); if (g) drawMember(g); else if (view === "griev") renderGriev(); }
+function memberForm(m, then) { // m: a saved member, or the start of a new one
+  const old = m.id ? PEOPLE.items.get(m.id) : null, used = old ? grievancesOf(old) : [];
+  const inp = (k, l, type = "text", max = 60) => `<label>${l}<input type="${type}" name="${k}" value="${esc(m[k] || "")}" maxlength="${max}" autocomplete="off"${k === "name" ? ` required${m.name ? "" : " autofocus"}` : ""}></label>`;
+  modal(`<h3>${old ? "Member details" : "Add a member"}</h3><p class="mute small">These fill in the grievance and PS Form 8190 when you pick this member. Leave out anything you don't need. Only you can see them${SH && SH.health && SH.health.accounts ? ", and they're stored encrypted" : ""}.</p>
+    <form id="memf"><div class="form">${inp("name", "Name", "text", 120)}${inp("craft", "Craft / status", "text", 80)}${inp("station", "Installation / station", "text", 120)}${inp("phone", "Phone", "tel", 40)}${inp("seniority", "Seniority date", "date")}
+      <label>Status on PS Form 8190<select name="status"><option value="">—</option>${["FT", "FTF", "PTR", "PTF", "CCA"].map(s => `<option${m.status === s ? " selected" : ""}>${s}</option>`).join("")}</select></label>${inp("ein", "EIN", "text", 20)}${inp("finance", "Finance no.", "text", 20)}</div>
+    <p class="small" id="memmsg" role="status" style="color:var(--red);margin:8px 0 0"></p>
+    ${used.length ? `<h4 style="margin:14px 0 6px">Grievances</h4><div class="list">${used.slice(0, 8).map(g => `<button class="gitem match" type="button" data-og="${esc(g.id)}"><b>${esc(g.title)}</b><span class="mute small">${esc([g.gnum, g.status].filter(Boolean).join(" · "))}</span></button>`).join("")}</div><p class="mute small">Changes here don't alter grievances you've already filled in.</p>` : ""}
+    <div class="row" style="margin-top:14px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-close>Cancel</button>${old ? `<button class="btn" type="button" data-memdel>Delete</button>` : ""}</div></form>`, c => {
+    const f = c.querySelector("#memf");
+    f.onsubmit = e => {
+      e.preventDefault(); const v = Object.fromEntries([...new FormData(f)].map(([k, x]) => [k, String(x).trim()])), same = memberNamed(v.name);
+      if (!v.name) { f.elements.name.focus(); return; }
+      if (same && same.id !== m.id) { c.querySelector("#memmsg").textContent = `${same.name} is already saved. Add an initial or a station to tell them apart.`; return; }
+      const it = { id: m.id || uid(), created: m.created || Date.now(), ...Object.fromEntries(Object.entries(v).filter(([, x]) => x)) };
+      PEOPLE.put(it); closeModal(); toast("Member saved"); if (then) then(it); else memChanged();
+    };
+    c.addEventListener("click", e => {
+      const o = e.target.closest("[data-og]"); if (o) { closeModal(); openGrievance(o.dataset.og); return; }
+      if (e.target.closest("[data-memdel]")) modal(`<h3>Delete ${esc(old.name)} from Members?</h3><p>The saved details are removed. ${used.length ? "Grievances already filled in keep theirs." : ""}</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = () => { PEOPLE.del(old.id); closeModal(); toast("Deleted"); memChanged(); });
+    });
+  });
+}
+const memRows = (list, attr) => list.map(m => { const n = attr === "data-mem" ? grievancesOf(m).length : 0; return `<button class="gitem" ${attr}="${esc(m.id)}"><b>${esc(m.name)}</b>${n ? `<span class="tag e">${n} grievance${n === 1 ? "" : "s"}</span>` : "<span></span>"}<span class="mute small">${esc(memLine(m))}</span></button>`; }).join("");
+const memFind = q => { const ws = q.toLowerCase().split(/\s+/).filter(Boolean); return PEOPLE.all().filter(m => ws.every(w => [m.name, m.station, m.craft].join(" ").toLowerCase().includes(w))).sort((a, b) => a.name.localeCompare(b.name)); };
+function pickMember(g) {
+  const html = q => memRows(memFind(q), "data-pm") || `<div class="empty">No member matches.</div>`;
+  modal(`<h3>Choose a member</h3><input type="search" id="pmq" placeholder="Search members" aria-label="Search members" style="width:100%" autofocus><div class="list" id="pmlist" style="max-height:52vh;overflow:auto;margin:10px 0 0">${html("")}</div><div class="row" style="margin-top:14px"><button class="btn" data-close>Cancel</button></div>`, c => {
+    c.querySelector("#pmq").oninput = e => { c.querySelector("#pmlist").innerHTML = html(e.target.value); };
+    c.addEventListener("click", e => { const b = e.target.closest("[data-pm]"); if (!b) return; closeModal(); useMember(g, PEOPLE.items.get(b.dataset.pm)); });
+  });
+}
+let memQ = "";
+const peopleListHtml = () => memRows(memFind(memQ), "data-mem") || `<div class="empty">${PEOPLE.items.size ? "No member matches." : "No members saved yet."}</div>`;
+function peopleHtml() {
+  if (!PEOPLE.ready) return `<p class="mute">Loading…</p>`;
+  const names = new Map(); for (const g of GRV.all().sort((a, b) => b.updated - a.updated)) { const n = (g.grievant || "").trim(); if (n && !isGroup(n) && !memberNamed(n) && !names.has(memKey(n))) names.set(memKey(n), [n, g.id]); }
+  return `<p class="lede">Save a member's details once. When you enter their name as the grievant, the rest is filled in, on the grievance and on PS Form 8190. Only you can see this list.</p>
+    <div class="row" style="margin-bottom:14px">${PEOPLE.items.size > 5 ? `<input type="search" id="memq" placeholder="Search members" aria-label="Search members" value="${esc(memQ)}" style="flex:1 1 200px">` : ""}<button class="btn" data-a="memnew">Add a member</button></div>
+    <div class="list" id="memlist">${peopleListHtml()}</div>
+    ${names.size ? `<h3>From your grievances</h3><p class="mute small">Grievants who aren't saved yet. Select one to save the details you've already entered.</p><div class="chips">${[...names.values()].slice(0, 40).map(([n, id]) => `<button class="btn sm" data-memfrom="${esc(id)}">+ ${esc(n)}</button>`).join("")}</div>` : ""}`;
+}
+// ---- trends: patterns in your own grievances (trends.js) ----
+let gSince = "all", gTrend = [];
+function trendsHtml(list) {
+  const now = today(), since = gSince === "year" ? new Date(now.getFullYear(), now.getMonth() - 12, now.getDate()) : gSince === "ytd" ? new Date(now.getFullYear(), 0, 1) : null;
+  const t = trends(list, { since, refsOf: g => tplOf(g).refs, today: now }); gTrend = [];
+  const tile = (n, l) => `<div class="stile"><b>${n}</b><span>${l}</span></div>`;
+  const bars = (title, rows, none, note = "") => {
+    const max = Math.max(1, ...rows.map(r => r.ids.length)), row = r => { const i = gTrend.push(r) - 1, n = r.ids.length; return `<button class="sbar" data-tr="${i}" title="Show ${n === 1 ? "it" : "them"}"><span class="sbl">${esc(r.label)}</span><span class="sbt"><i style="width:${Math.max(2, Math.round(n / max * 100))}%"></i></span><span class="sbn">${n}</span></button>`; };
+    return `<div class="card"><h3>${title}</h3>${rows.length ? `<div class="sbars">${rows.slice(0, 8).map(row).join("")}</div>${rows.length > 8 ? `<details class="later"><summary class="small">${rows.length - 8} more</summary><div class="sbars">${rows.slice(8).map(row).join("")}</div></details>` : ""}` : `<p class="mute small">${none}</p>`}${note ? `<p class="mute small" style="margin-bottom:0">${note}</p>` : ""}</div>`;
+  };
+  const left = (n, what) => n ? `${n} ${n === 1 ? "has" : "have"} no ${what}.` : "";
+  return `<p class="lede">Patterns in your own grievances, worked out on this page. Only you can see them. Select a row to list its grievances.</p>
+    <div class="row" style="margin-bottom:14px"><label class="small" style="display:flex;gap:8px;align-items:center">Show <select id="gsince">${[["all", "All grievances"], ["year", "Last 12 months"], ["ytd", "This year"]].map(([k, l]) => `<option value="${k}"${gSince === k ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
+    ${t.total ? `<div class="stiles" style="margin-bottom:16px">${tile(t.total, t.total === 1 ? "grievance" : "grievances")}${tile(t.open, "open")}${tile(t.late, "with an overdue deadline")}${tile(t.done, "completed")}</div>
+    <div class="tcards">${bars("Repeat issues", t.repeats, "No supervisor has two grievances on the same article in this period.", t.repeats.length ? "The same article and supervisor more than once. Earlier cases can help show a pattern." : "")}
+    ${bars("How they ended", t.results, "")}
+    ${bars("By article", t.articles, "No articles yet.", `A grievance counts once for each article it cites, or that its template or issue statement names. ${left(t.noArt, "article")}`)}
+    ${bars("By supervisor", t.supervisors, "No supervisors filled in yet.", left(t.noSup, "supervisor filled in"))}
+    ${bars("By station", t.stations, "No stations filled in yet.", left(t.noSta, "station filled in"))}</div>` : `<div class="empty">No grievances in this period.</div>`}`;
+}
+function trendList(r) {
+  const gs = r.ids.map(id => GRV.items.get(id)).filter(Boolean);
+  modal(`<h3>${esc(r.label)} <span class="mute small" style="font-weight:400">${gs.length}</span></h3><div class="list" style="max-height:60vh;overflow:auto">${gs.map(g => `<button class="gitem" data-og="${esc(g.id)}"><b>${esc(g.title)}</b><span class="tag e">${esc(g.status)}</span><span class="mute small">${esc([g.grievant, g.gnum, usDate(g.dLearned)].filter(Boolean).join(" · "))}</span></button>`).join("")}</div><div class="row" style="margin-top:14px"><button class="btn" data-close>Close</button></div>`,
+    c => c.addEventListener("click", e => { const o = e.target.closest("[data-og]"); if (o) { closeModal(); openGrievance(o.dataset.og); } }));
 }
 // ---- automatic grievance numbers: a format like {YYYY}-{NNN}, kept with your account ----
 const GPREF = privateList("gprefs", () => { if (view === "griev" && !gCur) renderGriev(); });
@@ -900,18 +1052,23 @@ $("#gwrap").addEventListener("click", async e => {
   if (b.dataset.st) { openStarter(b.dataset.st); return; }
   if (b.dataset.ren) { renameGrievance(b.dataset.ren); return; }
   if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); window.scrollTo(0, 0); return; }
-  if (b.dataset.gv) { gView = b.dataset.gv; LS.set("jcam.gView", gView); gMonth = null; renderGriev(); const on = $(`#gwrap [data-gv="${gView}"]`); if (on) on.focus(); if (gView === "cal") track("griev_month"); return; }
+  if (b.dataset.gv) { gView = b.dataset.gv; LS.set("jcam.gView", gView); gMonth = null; renderGriev(); const on = $(`#gwrap [data-gv="${gView}"]`); if (on) on.focus(); const ev = { cal: "griev_month", people: "griev_members", trends: "griev_trends" }[gView]; if (ev) track(ev); return; }
   if (b.dataset.cm) { const n = +b.dataset.cm, t = today(), from = n && gMonth || t; gMonth = new Date(from.getFullYear(), from.getMonth() + n, 1); $("#gcal").innerHTML = calHtml(GRV.all()); $(`#gcal [data-cm="${n}"]`).focus(); return; }
   if (b.dataset.a === "csv") { exportCsv(); return; }
   if (b.dataset.a === "ics") { exportIcs(); return; }
   if (b.dataset.a === "gset") { grievSettings(); return; }
+  if (b.dataset.mem) { const m = PEOPLE.items.get(b.dataset.mem); if (m) memberForm(m); return; }
+  if (b.dataset.a === "memnew") { memberForm({}); return; }
+  if (b.dataset.memfrom) { const g = GRV.items.get(b.dataset.memfrom); if (g) memberForm(memFromGrievance(g)); return; }
+  if (b.dataset.tr) { trendList(gTrend[+b.dataset.tr]); return; }
   if (b.dataset.a === "newg") { pickNew(); return; }
   const g = GRV.items.get(gCur); if (!g) return;
   if (b.dataset.cite != null) { addCite(g, $("#gwrap")._pass[+b.dataset.cite]); renderGriev(); toast("Cited"); return; }
   if (b.dataset.uncite != null) { g.cites.splice(+b.dataset.uncite, 1); GRV.put(g); renderGriev(); return; }
   if (b.dataset.unlog != null) { g.log.splice(+b.dataset.unlog, 1); GRV.put(g); $("#glog").innerHTML = logHtml(g); return; }
   if (b.dataset.unremand != null) { g.remands.splice(+b.dataset.unremand, 1); GRV.put(g); $("#gsteps").innerHTML = stepsHtml(g); return; }
-  if (b.dataset.unfile != null) { const f = g.files[+b.dataset.unfile]; modal(`<h3>Delete “${esc(f.name)}”?</h3><p>The file is removed from the server. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => { closeModal(); try { await S.assets.delete(f.id); } catch (err) { if (err.code !== "not_found") { toast(err.message || "Not deleted"); return; } } g.files = g.files.filter(x => x.id !== f.id); GRV.put(g); $("#gfiles").innerHTML = filesHtml(g); }); return; }
+  if (b.dataset.sidefile != null) { const f = g.files[+b.dataset.sidefile]; if (f.side) delete f.side; else f.side = "m"; gEvent(g, `File moved to ${f.side ? "management's side" : "the union's files"}: ${f.name}`); drawFiles(g); return; }
+  if (b.dataset.unfile != null) { const f = g.files[+b.dataset.unfile]; modal(`<h3>Delete “${esc(f.name)}”?</h3><p>The file is removed from the server. It can't be undone.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c => c.querySelector("[data-yes]").onclick = async () => { closeModal(); try { await S.assets.delete(f.id); } catch (err) { if (err.code !== "not_found") { toast(err.message || "Not deleted"); return; } } g.files = g.files.filter(x => x.id !== f.id); GRV.put(g); drawFiles(g); }); return; }
   const a = b.dataset.a;
   if (a === "back") { gCur = null; LS.set("jcam.gCur", null); renderGriev(); }
   if (a === "done") { setStatus(g, "Closed"); renderGriev(); toast("Saved under Completed grievances"); }
@@ -925,6 +1082,9 @@ $("#gwrap").addEventListener("click", async e => {
     c.querySelector("[data-cp]").onclick = () => { copy(c.querySelector("#irtxt").value); gEvent(g, "Information request copied"); };
     const dx = c.querySelector("[data-dx]"); if (dx) dx.onclick = async () => { if (await saveDocx("Information request - " + g.title, buildDocx([{ type: "text", text: c.querySelector("#irtxt").value }], { title: "Information request — " + g.title }))) gEvent(g, "Information request downloaded (Word)"); };
   }); }
+  if (a === "mempick") pickMember(g);
+  if (a === "memuse") { const m = memberNamed(g.grievant); if (m) useMember(g, m); }
+  if (a === "memsave") memberForm(memFromGrievance(g), m => useMember(g, m));
   if (a === "adddoc") { const v = $("#newdoc").value.trim(); if (v) { g.docs.push({ t: v, done: true }); GRV.put(g); renderGriev(); } }
   if (a === "ai") aiDraft(g);
   if (a === "aicopy") copyDraft(g);
@@ -938,7 +1098,9 @@ $("#gwrap").addEventListener("change", async e => {
   const g = GRV.items.get(gCur); if (!g) return;
   if (e.target.matches("[data-sf]")) { g.startFormal = e.target.checked; GRV.put(g); renderGriev(); return; }
   if (e.target.id === "gfile") { const fs = [...e.target.files]; e.target.value = ""; await attachFiles(g, fs); return; }
+  if (e.target.id === "gmfile") { const fs = [...e.target.files]; e.target.value = ""; await attachFiles(g, fs, "m"); return; }
   const f = e.target.dataset.f; if (!f || f === "status") return;
+  if (f === "grievant") { grievantSet(g); return; }
   if (/^d/.test(f) || /Out$/.test(f)) { // a step's date or outcome: move the status along, update the deadlines
     const st = statusFor(g); if (st !== g.status) { g.status = st; GRV.put(g); const sel = $('[data-f="status"]'); if (sel) sel.value = st; drawSteps(g); }
     const box = $("#gsteps"), shown = () => box.querySelectorAll(":scope > fieldset").length, n = shown(), tmp = document.createElement("div"); tmp.innerHTML = stepsHtml(g);
@@ -947,30 +1109,41 @@ $("#gwrap").addEventListener("change", async e => {
     if (outEnds && outEnds.includes(g[f]) && !isDone(g)) toast(`Outcome saved. If the case is finished, set its status to ${g[f] === "Withdrawn" ? "Withdrawn" : "Settled or Closed"}.`);
   }
 });
-async function attachFiles(g, files) {
+function grievantSet(g) { // a saved member: fill in the rest. Someone else: take the last member's details off.
+  const m = memberNamed(g.grievant); if (m && g.member === m.id) return;
+  if (g.member) { dropMember(g); GRV.put(g); }
+  if (m) useMember(g, m); else drawMember(g);
+}
+async function attachFiles(g, files, side = "") {
   let n = 0;
   for (const f of files) {
     if (f.size > 25 * 1048576) { toast(`${f.name} is over 25 MB`); continue; }
-    try { const r = await S.assets.upload(f, { private: true }); track("griev_file"); g.files.push({ id: r.id, url: r.url, name: f.name || "file", size: f.size, type: f.type || "", at: Date.now() }); GRV.put(g); n++; $("#gfiles").innerHTML = filesHtml(g); }
+    try { const r = await S.assets.upload(f, { private: true }); track("griev_file"); g.files.push({ id: r.id, url: r.url, name: f.name || "file", size: f.size, type: f.type || "", at: Date.now(), ...(side ? { side } : {}) }); GRV.put(g); n++; drawFiles(g); }
     catch (err) { toast(err.message || `${f.name} didn't upload`); }
   }
   if (n) { g.log.push({ d: dayKey(new Date()), t: `Attached ${n === 1 ? files.find(Boolean).name : n + " files"}`, auto: 1 }); GRV.put(g); $("#glog").innerHTML = logHtml(g); toast(n === 1 ? "File attached" : `${n} files attached`); }
 }
 // The form asks for a few things the grievance doesn't hold; they're kept on the grievance for next time.
 function fill8190(g) {
-  const x = g.f8190 || {}, p = gPrefs();
+  const m = memberNamed(g.grievant), name = (g.grievant || "").trim(), x = g.f8190 || (m ? memFromMember(m) : {}), p = gPrefs();
   const yn = (k, l) => `<label>${l}<select id="f8${k}"><option value="">—</option><option value="yes"${x[k] === "yes" ? " selected" : ""}>Yes</option><option value="no"${x[k] === "no" ? " selected" : ""}>No</option></select></label>`;
   const inp = (k, l, v, ph = "") => `<label>${l}<input type="text" id="f8${k}" value="${esc(v || "")}" placeholder="${esc(ph)}" maxlength="60"></label>`;
   modal(`<h3>PS Form 8190</h3><p class="mute small">The Joint Step A form, filled in from this grievance: names, dates, issue, facts, your contentions and remedy. A few items aren't on the grievance; fill in what you know, or leave them blank and write them on the form.</p>
     <div class="form">${inp("phone", "2. Grievant's phone", x.phone)}<label>3. Seniority date<input type="date" id="f8seniority" value="${esc(x.seniority || "")}"></label>
       <label>4. Status<select id="f8status"><option value="">—</option>${["FT", "FTF", "PTR", "PTF", "CCA"].map(s => `<option${x.status === s ? " selected" : ""}>${s}</option>`).join("")}</select></label>
       ${inp("ein", "5. EIN", x.ein)}${inp("finance", "7. Finance no.", x.finance)}${inp("branch", "8. NALC branch no.", x.branch || p.branch)}${yn("mspb", "12a. Companion MSPB appeal?")}${yn("eeo", "12b. Companion EEO appeal?")}${inp("uspsNum", "14. USPS grievance no.", x.uspsNum)}</div>
+    ${name && !isGroup(name) ? `<label class="chk" style="margin-top:10px"><input type="checkbox" id="f8keep" checked><span>${m ? `Keep ${esc(m.name)}'s details in Members up to date` : `Save ${esc(name)} to Members`}<br><span class="mute small">Phone, seniority date, status, EIN and finance no., so you don't have to type them again</span></span></label>` : ""}
     <p class="mute small">The filled form stays editable in any PDF reader. Text too long for a box goes on a continuation sheet at the end. Signatures and management's part are left for the meeting.</p>
     <div class="row" style="margin-top:10px"><button class="btn pri" data-go>Download the form</button><button class="btn" data-close>Cancel</button></div>`, c => {
     c.querySelector("[data-go]").onclick = () => {
       const v = k => c.querySelector("#f8" + k).value.trim();
       g.f8190 = Object.fromEntries(["phone", "seniority", "status", "ein", "finance", "branch", "mspb", "eeo", "uspsNum"].map(k => [k, v(k)]).filter(([, val]) => val));
       GRV.put(g); if (g.f8190.branch && !p.branch) GPREF.put({ ...gPrefs(), branch: g.f8190.branch });
+      const keep = c.querySelector("#f8keep"), now = memFromGrievance(g);
+      if (keep && keep.checked && [...MEM_OWN, "finance"].some(k => now[k])) { // a blank box leaves what's saved alone
+        const was = memberNamed(name) || { id: uid(), created: Date.now() }, next = { ...was, ...Object.fromEntries(Object.entries(now).filter(([k, val]) => val && (k !== "name" || !was.name))) };
+        PEOPLE.put(next); if (g.member !== next.id) { g.member = next.id; GRV.put(g); } drawMember(g);
+      }
       closeModal(); make8190(g);
     };
   });
@@ -980,7 +1153,7 @@ function exportCsv() {
   const cols = [["Title", g => g.title], ["Status", g => g.status], ["Local grievance #", g => g.gnum], ["Grievant", g => g.grievant], ["Craft / status", g => g.craft], ["Installation / station", g => g.station], ["Steward", g => g.steward], ["Supervisor", g => g.supervisor],
     ["Date(s) of violation", g => g.dIncident], ["Date learned", g => g.dLearned], ...STEPS.flatMap(s => s.dates.map(([k, l]) => [`${s.name}: ${l}`, g => g[k]]).concat([[`${s.name}: outcome`, g => g[s.out]]])),
     ["Remands", g => (g.remands || []).map(r => `${r.d} to ${r.to}`).join("; ")], ["Next deadline", g => { const n = nextDeadline(g, today()); return n ? n.label : ""; }], ["Next deadline date", g => { const n = nextDeadline(g, today()); return n ? dayKey(n.due) : ""; }],
-    ["Issue", g => g.issue], ["Remedy", g => g.remedy], ["Files attached", g => (g.files || []).length || ""], ["Created", g => g.created ? dayKey(new Date(g.created)) : ""], ["Last changed", g => g.updated ? dayKey(new Date(g.updated)) : ""], ["Completed", g => g.completed ? dayKey(new Date(g.completed)) : ""]];
+    ["Issue", g => g.issue], ["Remedy", g => g.remedy], ["Management's contentions", g => g.mgmtSays], ["Union's answer", g => g.mgmtAnswer], ["Management's settlement offers", g => g.mgmtOffer], ["Union's settlement offers", g => g.unionOffer], ["Files attached", g => (g.files || []).length || ""], ["Created", g => g.created ? dayKey(new Date(g.created)) : ""], ["Last changed", g => g.updated ? dayKey(new Date(g.updated)) : ""], ["Completed", g => g.completed ? dayKey(new Date(g.completed)) : ""]];
   const cell = v => { let s = v == null ? "" : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }; // a leading = + - @ would run as a formula in Excel
   const rows = GRV.all().sort((a, b) => (a.created || 0) - (b.created || 0)).map(g => cols.map(([, f]) => cell(f(g))).join(","));
   if (!rows.length) { toast("No grievances to export"); return; }
@@ -1033,8 +1206,8 @@ function grievSettings() {
 }
 async function form8190Blob(g) {
   const cites = g.cites.length ? "\n\nContract provisions and references:\n" + g.cites.map(c => "- " + citeLabel(c)).join("\n") : "";
-  const docs = g.docs.filter(d => d.done).map(d => d.t), files = (g.files || []).map(f => f.name);
-  const body = { ...g, contentions: (g.contentions || "").trim() + cites, attachments: docs.length + files.length, log: undefined, hist: undefined, cites: undefined, docs: undefined, files: undefined, branch: gPrefs().branch || "" };
+  const docs = g.docs.filter(d => d.done).map(d => d.t), files = (g.files || []).filter(f => f.side !== "m"), m = memberNamed(g.grievant); // item 17 counts the union's attachments
+  const body = { ...g, f8190: g.f8190 || (m ? memFromMember(m) : undefined), mgmtSays: undefined, mgmtAnswer: undefined, mgmtOffer: undefined, unionOffer: undefined, contentions: (g.contentions || "").trim() + cites, attachments: docs.length + files.length, log: undefined, hist: undefined, cites: undefined, docs: undefined, files: undefined, branch: gPrefs().branch || "" };
   const r = await shFetch("api/forms/8190", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || "The form couldn't be filled"); }
   return r.blob();
@@ -1061,25 +1234,27 @@ function packetDialog(g) {
   const chk = (attr, label, note, on) => `<label class="chk"><input type="checkbox" ${attr}${on ? " checked" : ""}><span>${label}${note ? `<br><span class="mute small">${note}</span>` : ""}</span></label>`;
   modal(`<h3>Case packet</h3><p class="mute small">One .zip file with the whole case, to hand to whoever takes it at the next step. It starts with a cover sheet listing the case details and what's inside.</p>
     ${chk('data-pk="writeup"', "Write-up (Word)", "", true)}
-    ${SH ? chk('data-pk="form"', "PS Form 8190", g.f8190 ? "Uses the extra details you last entered for it" : "Phone, seniority date, EIN and so on will be blank. To add them, use the PS Form 8190 button first.", true) : ""}
+    ${SH ? chk('data-pk="form"', "PS Form 8190", g.f8190 || memberNamed(g.grievant) ? "Uses the extra details you last entered for it" : "Phone, seniority date, EIN and so on will be blank. To add them, use the PS Form 8190 button first.", true) : ""}
+    ${hasMgmt(g) ? chk('data-pk="mgmt"', "Management's side", "Their contentions and your answer", true) : ""}
+    ${hasOffers(g) ? chk('data-pk="offers"', "Settlement offers", "Leave these out if the case is going to arbitration. PS Form 8190 says its own settlement page has to come out of the file first.", false) : ""}
     ${chk('data-pk="hist"', "History", `What changed and when (${n} entr${n === 1 ? "y" : "ies"})`, n > 0)}
     ${chk('data-pk="log"', "Notes log", "Your private notes. Read them over before you include them.", false)}
-    ${files.length ? `<h4 style="margin:12px 0 4px">Attached files</h4>${files.map((f, i) => chk(`data-pf="${i}"`, esc(f.name), fmtSize(f.size || 0), true)).join("")}` : ""}
+    ${files.length ? `<h4 style="margin:12px 0 4px">Attached files</h4>${files.map((f, i) => chk(`data-pf="${i}"`, esc(f.name), (f.side === "m" ? "Management's · " : "") + fmtSize(f.size || 0), true)).join("")}` : ""}
     <p class="small" style="margin:12px 0 0">The packet isn't encrypted, so anyone who gets the file can open it. Share it only with people who need the case.</p>
     <p class="small" id="pkst" role="status" style="margin:8px 0 0"></p>
     <div class="row" style="margin-top:10px"><button class="btn pri" data-go>Download packet</button><button class="btn" data-close>Cancel</button></div>`, c => {
     const go = c.querySelector("[data-go]"), st = c.querySelector("#pkst");
     go.onclick = async () => {
       const on = k => { const x = c.querySelector(`[data-pk="${k}"]`); return !!(x && x.checked); };
-      const want = { writeup: on("writeup"), form: on("form"), hist: on("hist"), log: on("log"), files: files.filter((f, i) => c.querySelector(`[data-pf="${i}"]`).checked) };
-      if (!want.writeup && !want.form && !want.hist && !want.log && !want.files.length) { st.textContent = "Tick at least one thing to include."; return; }
+      const want = { writeup: on("writeup"), form: on("form"), mgmt: on("mgmt"), offers: on("offers"), hist: on("hist"), log: on("log"), files: files.filter((f, i) => c.querySelector(`[data-pf="${i}"]`).checked) };
+      if (!want.writeup && !want.form && !want.mgmt && !want.offers && !want.hist && !want.log && !want.files.length) { st.textContent = "Tick at least one thing to include."; return; }
       go.disabled = true;
       try {
         const blob = await buildPacket(g, want, t => { st.textContent = t; });
         if (!go.isConnected || !$("#modal").classList.contains("on")) return; // closed while it was being put together
         await S.downloads.save({ filename: `Case packet - ${fileBase([g.gnum, g.title].filter(Boolean).join(" "))}.zip`, data: blob });
         track("griev_packet");
-        const parts = [want.writeup && "write-up", want.form && "PS Form 8190", want.hist && "history", want.log && "notes log", want.files.length && `${want.files.length} file${want.files.length === 1 ? "" : "s"}`].filter(Boolean);
+        const parts = [want.writeup && "write-up", want.form && "PS Form 8190", want.mgmt && "management's side", want.offers && "settlement offers", want.hist && "history", want.log && "notes log", want.files.length && `${want.files.length} file${want.files.length === 1 ? "" : "s"}`].filter(Boolean);
         gEvent(g, "Case packet downloaded: " + parts.join(", ")); closeModal(); toast("Case packet downloaded");
       } catch (err) { st.textContent = err.message || "The packet couldn't be made."; go.disabled = false; }
     };
@@ -1090,14 +1265,17 @@ async function buildPacket(g, want, say) {
   const cover = name("0 Cover sheet.docx"), meta = (label, text) => ({ type: "meta", label, text });
   if (want.writeup) add(name("1 Write-up.docx"), grievanceDocx(g), "Issue, facts, contentions, cited provisions and remedy");
   if (want.form) { say("Filling in PS Form 8190…"); add(name("2 PS Form 8190.pdf"), await form8190Blob(g), "Joint Step A Grievance Form"); }
-  if (want.hist) add(name("3 History.docx"), buildDocx([{ type: "title", text: `History: ${g.title}` }, { type: "text", text: "Written down automatically by Steward Helper as the grievance was worked on. Times are when each change was entered, oldest first." },
+  const pages = (title, parts) => buildDocx([{ type: "title", text: `${title}: ${g.title}` }, ...parts.filter(([, t]) => (t || "").trim()).flatMap(([h, t]) => [{ type: "heading", text: h }, { type: "text", text: t }])], { title: `${title}: ${g.title}` });
+  if (want.mgmt) add(name("3 Management's side.docx"), pages("Management's side", [["Management's contentions", g.mgmtSays], ["Union's answer", g.mgmtAnswer]]), "Management's contentions and the union's answer");
+  if (want.offers) add(name("4 Settlement offers.docx"), pages("Settlement offers", [["Offered by management", g.mgmtOffer], ["Offered by the union", g.unionOffer]]), "Take out before arbitration");
+  if (want.hist) add(name("5 History.docx"), buildDocx([{ type: "title", text: `History: ${g.title}` }, { type: "text", text: "Written down automatically by Steward Helper as the grievance was worked on. Times are when each change was entered, oldest first." },
     ...(g.hist || []).map(e => meta(histWhen(e.t), histText(e)))], { title: `History: ${g.title}` }), "What changed and when");
-  if (want.log) add(name("4 Notes log.docx"), buildDocx([{ type: "title", text: `Notes log: ${g.title}` }, ...[...(g.log || [])].sort((a, b) => (a.d || "").localeCompare(b.d || "")).map(e => meta(usDate(e.d) || "—", e.t))], { title: `Notes log: ${g.title}` }), "The steward's dated notes");
+  if (want.log) add(name("6 Notes log.docx"), buildDocx([{ type: "title", text: `Notes log: ${g.title}` }, ...[...(g.log || [])].sort((a, b) => (a.d || "").localeCompare(b.d || "")).map(e => meta(usDate(e.d) || "—", e.t))], { title: `Notes log: ${g.title}` }), "The steward's dated notes");
   for (const [i, f] of want.files.entries()) {
     say(`Adding file ${i + 1} of ${want.files.length}…`);
-    const r = await shFetch(f.url).catch(() => null), data = r && r.ok ? await r.blob().catch(() => null) : null;
+    const r = await shFetch(fileUrl(f)).catch(() => null), data = r && r.ok ? await r.blob().catch(() => null) : null;
     if (!data) throw new Error(`“${f.name}” couldn't be read, so no packet was made. Try again, or untick it.`);
-    add(name(f.name, "Files/"), data, f.at ? `Attached ${new Date(f.at).toLocaleDateString()}` : "Attached file");
+    add(name(f.name, f.side === "m" ? "Files from management/" : "Files/"), data, f.at ? `Attached ${new Date(f.at).toLocaleDateString()}` : "Attached file");
   }
   say("Putting it together…");
   const B = [{ type: "title", text: `Case packet: ${g.title}` }];
@@ -1112,7 +1290,8 @@ async function buildPacket(g, want, say) {
 }
 // ---- month calendar: deadlines and step dates of the open grievances ----
 let gView = LS.get("jcam.gView", "list"), gMonth = null;
-const gTabs = () => `<div class="chips stabs seg" style="margin:0" role="group" aria-label="Grievances view"><button class="btn sm" data-gv="list" aria-pressed="${gView !== "cal"}">List</button><button class="btn sm" data-gv="cal" aria-pressed="${gView === "cal"}">Calendar</button></div>`;
+if (!["list", "cal", "people", "trends"].includes(gView)) gView = "list";
+const gTabs = () => `<div class="chips stabs seg" style="margin:0" role="group" aria-label="Grievances view">${[["list", "List"], ["cal", "Calendar"], ["people", "Members"], ["trends", "Trends"]].map(([k, l]) => `<button class="btn sm" data-gv="${k}" aria-pressed="${gView === k}">${l}</button>`).join("")}</div>`;
 function calEvents(list) {
   const by = new Map(), add = (day, e) => { if (!by.has(day)) by.set(day, []); by.get(day).push(e); };
   for (const g of list) if (!isDone(g)) {
@@ -1146,6 +1325,8 @@ $("#gwrap").addEventListener("input", e => {
 $("#gwrap").addEventListener("change", e => { if (e.target.id === "stfile") { uploadStarters(e.target.files); e.target.value = ""; } });
 $("#gwrap").addEventListener("input", e => { if (e.target.id === "stq") { stQ = e.target.value; $("#stlist").innerHTML = starterListHtml(); } });
 $("#gwrap").addEventListener("change", e => { if (e.target.dataset.f === "status") { const g = GRV.items.get(gCur); const was = isDone(g); setStatus(g, e.target.value); if (was !== isDone(g)) { renderGriev(); toast(isDone(g) ? "Saved under Completed grievances" : "Moved back to open grievances"); } } });
+$("#gwrap").addEventListener("change", e => { if (e.target.id === "gsince") { gSince = e.target.value; $("#gtrends").innerHTML = trendsHtml(GRV.all()); $("#gsince").focus(); } });
+$("#gwrap").addEventListener("input", e => { if (e.target.id === "memq") { memQ = e.target.value; $("#memlist").innerHTML = peopleListHtml(); } });
 $("#gwrap").addEventListener("input", e => { if (e.target.id === "gdq") { gDoneQ = e.target.value; const l = $("#gdlist"), tmp = document.createElement("div"); tmp.innerHTML = gDoneHtml(GRV.all()); l.replaceWith(tmp.querySelector("#gdlist")); } });
 
 // ---------- grievance starters (.docx uploads kept on the self-hosted server) ----------
@@ -1289,12 +1470,13 @@ function draftPrompt(g, chat) {
 Rules:
 - Use ONLY the JCAM, contract, USPS manual and Local MOU text given below${chat ? "" : " or returned by the search_jcam tool"} as authority. Cite each point as (JCAM p. X-Y, Article N.N), (ELM 513.361) / (M-39 242.3) / (M-41 112.3), or (LMOU, page N). Manual provisions that directly relate to wages, hours or working conditions are enforceable through Article 19.
 - Never invent facts, dates, names, case numbers or arbitration citations. Where a fact is missing, write [what is needed] in brackets.
+- If managementContentions is given, answer each of its points in the union's contentions. Treat it as management's claim, not as fact.
 - Write in plain, firm, factual language in the union's voice. Contentions should be numbered and each tie a fact to a provision.
 - Return JSON only: {"issue": string, "facts": string, "contentions": string, "remedy": string (numbered lines), "missing": [questions the steward should answer]}.
 
 Grievance type: ${t.name}
 Current fields:
-${JSON.stringify({ title: g.title, ...(chat ? {} : { grievant: g.grievant }), craft: g.craft, station: g.station, datesOfViolation: g.dIncident, dateLearned: g.dLearned, issue: g.issue, facts: g.facts, contentions: g.contentions, remedy: g.remedy, documentsOnHand: g.docs.filter(d => d.done).map(d => d.t) }, null, 1)}
+${JSON.stringify({ title: g.title, ...(chat ? {} : { grievant: g.grievant }), craft: g.craft, station: g.station, datesOfViolation: g.dIncident, dateLearned: g.dLearned, issue: g.issue, facts: g.facts, contentions: g.contentions, remedy: g.remedy, ...((g.mgmtSays || "").trim() ? { managementContentions: g.mgmtSays } : {}), documentsOnHand: g.docs.filter(d => d.done).map(d => d.t) }, null, 1)}
 
 Passages the steward cited:
 ${JSON.stringify(g.cites.map(c => ({ source: c.edition, page: c.pg, section: c.ref, text: c.text.slice(0, 1200) })), null, 1)}
@@ -2413,7 +2595,7 @@ async function restoreFile(file) {
   if (b && b.format === "jcam-personal") {
     let n = 0;
     const merge = (L, arr) => { for (const it of Array.isArray(arr) ? arr : []) { if (!it || typeof it.id !== "string") continue; const mine = L.items.get(it.id); if (!mine || (it.updated || 0) > (mine.updated || 0)) { L.put({ ...it }); n++; } } };
-    merge(GRV, b.griev); merge(SAVED, b.saved); merge(GPREF, b.gprefs);
+    merge(GRV, b.griev); merge(SAVED, b.saved); merge(GPREF, b.gprefs); merge(PEOPLE, b.people);
     if (!S.db && !SH && b.lmous && Array.isArray(b.lmous.lmous)) { for (const l of b.lmous.lmous) if (l && typeof l.id === "string" && !lmous.some(x => x.id === l.id)) { lmous.push(l); lmouPages[l.id] = (b.lmous.lmouPages || {})[l.id] || []; n++; } lmouLocalSave(); rebuildLmouDocs(); }
     refreshSavedKeys(); toast(n ? `Imported ${n} item${n === 1 ? "" : "s"}` : "Nothing new to import"); return;
   }
@@ -2443,7 +2625,7 @@ $("#v-ed").addEventListener("click", async e => {
     });
   }
   if (b.dataset.a === "mydown") {
-    const data = { format: "jcam-personal", version: 1, created: Date.now(), griev: GRV.all(), saved: SAVED.all(), gprefs: GPREF.all(), ...(S.db || SH ? {} : { lmous: { lmous, lmouPages } }) };
+    const data = { format: "jcam-personal", version: 1, created: Date.now(), griev: GRV.all(), saved: SAVED.all(), gprefs: GPREF.all(), people: PEOPLE.all(), ...(S.db || SH ? {} : { lmous: { lmous, lmouPages } }) };
     saveFile(`jcam-my-data-${day}.json`, JSON.stringify(data, null, 1));
   }
 });
@@ -2635,7 +2817,9 @@ async function start() {
   const health = await detectSelfhost();
   if (health && health.accounts) { // a server with accounts: sign in first (and handle links from emails)
     const A = await import("./auth.js");
+    forgetDevice(); A.hooks.signOut = privateSignOut; A.hooks.signedOut = privateSignedOut;
     if (!health.user || A.authLink()) { $("#loading") && $("#loading").remove(); A.authGate(health); return; }
+    privateFor(health.user.id);
   }
   if (health) { SH = makeCaps(health); $("#q").placeholder = "Search the JCAM and local MOUs"; }
   else lmouLocalLoad();
@@ -2674,7 +2858,7 @@ async function connect(local) {
     S.db = db;
     if (S.uid) {
       const base = db.doc("data/users/" + S.uid + "/lists");
-      GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved")); GPREF.attach(base.collection("gprefs"));
+      GRV.attach(base.collection("griev")); SAVED.attach(base.collection("saved")); GPREF.attach(base.collection("gprefs")); PEOPLE.attach(base.collection("people"));
     }
     lmouCloudAttach(); startersAttach(); formsAttach();
     let manFirst = true; // manuals added or removed elsewhere show up here

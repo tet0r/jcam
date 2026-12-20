@@ -15,6 +15,7 @@ const PW_HINT = `<p class="small mute" style="margin:0">At least 10 characters. 
 
 // ---------- sign-in screens ----------
 // Links in emails open the app at #verify=… or #reset=…; #signin, #signup and #forgot open those screens.
+export const hooks = { signOut: async () => true, signedOut() { } }; // app.js saves what's waiting (false: stay signed in), then clears this browser's copy
 export function authLink() { return /^#(verify|reset)=|^#(signin|signup|forgot)$/.test(location.hash); }
 
 export function authGate(health) {
@@ -160,7 +161,7 @@ export function renderAccount(box, health, toast, part = "me") {
   box.onclick = async e => {
     const b = e.target.closest("button"); if (!b) return;
     const act = async (fn, ok) => { b.disabled = true; try { await fn(); if (ok) toast(ok); } catch (err) { toast(err.message); } finally { b.disabled = false; } };
-    if (b.dataset.a === "signout") return act(async () => { await call("api/auth/logout", {}); location.reload(); });
+    if (b.dataset.a === "signout") return act(async () => { if (!await hooks.signOut()) return; await call("api/auth/logout", {}); hooks.signedOut(); location.reload(); });
     if (b.dataset.a === "testmail") return act(() => call("api/admin/test-email", {}), "Test email sent to " + me.email);
     if (b.dataset.ureset) return act(() => call(`api/admin/users/${b.dataset.ureset}/reset`, {}), "Reset link sent");
     if (b.dataset.uver) return act(async () => { await call("api/admin/users/" + b.dataset.uver, { verified: true }); users(); }, "Marked confirmed");
@@ -259,7 +260,7 @@ function twoStep(el, me, toast) {
 // ---------- Statistics (admins) ----------
 const FEATURE_NAMES = {
   signin: "Sign-ins", signup: "New accounts", ai: "AI requests", search: "Searches", passage_saved: "Passages saved",
-  grievance_new: "Grievances started", docx_export: "Word documents made", lmou_upload: "LMOU files uploaded", form_upload: "Forms uploaded", form8190: "PS Form 8190s filled", research: "Research searches", research_ai: "Enhanced Search analyses", ai_copy: "Prompts copied for an AI", ai_paste: "AI answers pasted back", griev_file: "Files attached to grievances", griev_export: "Grievance lists exported", griev_calendar: "Deadline calendars exported", griev_packet: "Case packets downloaded", griev_month: "Grievance calendar opened", contact: "Contact messages sent",
+  grievance_new: "Grievances started", docx_export: "Word documents made", lmou_upload: "LMOU files uploaded", form_upload: "Forms uploaded", form8190: "PS Form 8190s filled", research: "Research searches", research_ai: "Enhanced Search analyses", ai_copy: "Prompts copied for an AI", ai_paste: "AI answers pasted back", griev_file: "Files attached to grievances", griev_export: "Grievance lists exported", griev_calendar: "Deadline calendars exported", griev_packet: "Case packets downloaded", griev_month: "Grievance calendar opened", griev_members: "Saved members opened", griev_trends: "Grievance trends opened", contact: "Contact messages sent",
 };
 const PAGE_NAMES = {
   "view:read": "Read", "view:research": "Research", "view:search": "Search", "view:saved": "Saved", "view:griev": "Grievances", "view:lmou": "Local MOUs",

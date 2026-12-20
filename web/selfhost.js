@@ -18,7 +18,10 @@ const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const META = { fromCache: false, hasPendingWrites: false };
 
 async function api(method, url, body) {
-  const r = await shFetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const text = body ? JSON.stringify(body) : undefined;
+  const go = keepalive => shFetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: text, keepalive });
+  // A small save finishes even if the page is closing. Browsers allow only 64 KB of those at once; past that they refuse, and it's sent the usual way.
+  const r = method === "PUT" && text.length < 20000 ? await go(true).catch(() => go(false)) : await go(false);
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.code === "signin") { location.reload(); throw { code: "unauthenticated", message: "Signed out" }; } // the session ended: back to the sign-in screen
   if (!r.ok) throw { code: j.code || (r.status === 429 ? "rate_limited" : "unavailable"), message: j.message || "HTTP " + r.status };
@@ -30,6 +33,8 @@ export function makeCaps(health) {
   try {
     const es = new EventSource("api/events");
     es.onmessage = e => { let p; try { p = JSON.parse(e.data).path; } catch { return; } for (const l of listeners) if (p === "*" || l.match(p)) l.fire(); };
+    // The server ends this when the session does (signed out in another tab, say): don't leave private pages on the screen.
+    if (health.user) es.onerror = () => { if (es.readyState === 2) shFetch("api/health").then(r => r.json()).then(h => { if (h.accounts && !h.user) location.reload(); }, () => { }); };
   } catch { }
   const snapDoc = (id, j) => ({ id, exists: !!j.exists, data: () => j.data, metadata: META });
 

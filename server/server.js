@@ -146,9 +146,10 @@ export async function startServer({
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => writeDb().catch(e => log("save failed", e.message)), 150); };
   const SEG = /^[A-Za-z0-9_\-.~:@+]{1,128}$/;
   const validPath = (p, even) => { if (typeof p !== "string" || p.length > 1024) return false; const s = p.split("/"); return s.length <= 16 && s.every(x => SEG.test(x) && x !== "." && x !== "..") && (s.length % 2 === 0) === even; };
-  const clients = new Map(); // SSE listeners → the account each belongs to
+  const clients = new Map(); // SSE listeners → the account and session each belongs to
   // A person's own data (data/users/<id>/…) is announced only to that person.
-  const changed = p => { const s = p.split("/"), owner = s[0] === "data" && s[1] === "users" ? s[2] : null; for (const [res, uid] of clients) if (!owner || !acct || uid === owner) res.write(`data: ${JSON.stringify({ path: p })}\n\n`); };
+  const changed = p => { const s = p.split("/"), owner = s[0] === "data" && s[1] === "users" ? s[2] : null; for (const [res, c] of clients) if (!owner || !acct || c.uid === owner) { if (acct && !acct.live(c.sid)) { hangUp(res); continue; } res.write(`data: ${JSON.stringify({ path: p })}\n\n`); } };
+  const hangUp = res => { clients.delete(res); res.end(); }; // signed out, turned off or deleted: no more updates
 
   // ---- user accounts (see accounts.js) ----
   const acct = accounts && !token && flavor !== "desktop" ? await (await import("./accounts.js")).openAccounts({ // loaded only here, so the desktop app ships without it // the desktop and portable apps never have accounts
@@ -539,6 +540,10 @@ export async function startServer({
   // With accounts, a file a member uploads (their own LMOUs and forms) is theirs alone: it records its owner,
   // only they can open or delete it, and each member's files are capped in total.
   const USER_QUOTA = (+process.env.JCAM_USER_QUOTA_MB || 1024) * MB;
+  // Documents are held in memory, so what one person can store is capped too. Sizes are worked out once per document.
+  const DOC_QUOTA = (+process.env.JCAM_USER_DOCS_MB || 64) * MB, docSize = new WeakMap();
+  const sizeOf = d => { let n = docSize.get(d); if (n === undefined) docSize.set(d, n = JSON.stringify(d).length); return n; };
+  const docsFull = (uid, dp, data) => { const pre = `data/users/${uid}/`, was = Object.hasOwn(docs, dp) ? sizeOf(docs[dp]) : 0, add = sizeOf(data) + 200; if (add <= was) return false; let n = add; for (const k of Object.keys(docs)) if (k !== dp && k.startsWith(pre)) n += sizeOf(docs[k]) + 200; return n > DOC_QUOTA; };
   const blobMeta = async id => { try { return JSON.parse(await fsp.readFile(path.join(blobDir, id + ".json"), "utf8")); } catch { return null; } };
   const ownedBytes = async uid => { let n = 0; for (const f of await fsp.readdir(blobDir)) if (f.endsWith(".json")) { const m = await blobMeta(f.slice(0, -5)); if (m && m.owner === uid) n += +m.size || 0; } return n; };
   // Every API call from the page carries X-JCAM: 1. Browsers won't send that header cross-site
@@ -703,7 +708,7 @@ export async function startServer({
         if (!validPath(dp, true)) return send(res, 400, { code: "invalid_argument" });
         if (!(req.method === "GET" ? mayRead(dp) : mayWrite(dp))) return send(res, 403, { code: "forbidden", message: req.method === "GET" ? "That isn't yours." : "Only an admin can change shared content." });
         if (req.method === "GET") return send(res, 200, Object.hasOwn(docs, dp) && !locked(docs[dp]) ? { exists: true, data: docs[dp] } : { exists: false });
-        if (req.method === "PUT") { const data = await readJson(req, LIMITS.doc); if (!isObj(data)) return send(res, 400, { code: "invalid_argument" }); docs[dp] = data; persist(); changed(dp); return send(res, 200, { ok: true }); }
+        if (req.method === "PUT") { const data = await readJson(req, LIMITS.doc); if (!isObj(data)) return send(res, 400, { code: "invalid_argument" }); if (acct && dp.startsWith("data/") && docsFull(me.id, dp, data)) return send(res, 413, { code: "quota_exceeded", message: "You've used all the space this server allows each person. Delete something you no longer need first." }); docs[dp] = data; persist(); changed(dp); return send(res, 200, { ok: true }); }
         if (req.method === "DELETE") { delete docs[dp]; persist(); changed(dp); return send(res, 200, { ok: true }); }
         return send(res, 405, { code: "invalid_argument" });
       }
@@ -716,10 +721,11 @@ export async function startServer({
         return send(res, 200, out);
       }
       if (p === "/api/events") {
-        if (clients.size >= 200) return send(res, 503, { code: "unavailable" });
+        if (me) { const own = [...clients].filter(([, c]) => c.uid === me.id); if (own.length >= 20) hangUp(own[0][0]); } // one person can't use up every connection: their oldest makes way
+        if (clients.size >= 1000) return send(res, 503, { code: "unavailable" });
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-        res.write(": hi\n\n"); clients.set(res, me ? me.id : "");
-        const ka = setInterval(() => res.write(": ka\n\n"), 25000);
+        res.write(": hi\n\n"); clients.set(res, { uid: me ? me.id : "", sid });
+        const ka = setInterval(() => { if (acct && !acct.live(sid)) return hangUp(res); res.write(": ka\n\n"); }, 25000);
         req.on("close", () => { clearInterval(ka); clients.delete(res); });
         return;
       }
@@ -752,7 +758,7 @@ export async function startServer({
           "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`,
           // Uploaded files can never run script in the app's origin. (Chrome won't show PDFs in a sandboxed page, so PDFs get a script-free policy instead.)
           "Content-Security-Policy": type === "application/pdf" ? "default-src 'none'; object-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'" : "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
-          "Cache-Control": "private, max-age=3600",
+          "Cache-Control": acct && meta.owner ? "no-store" : "private, max-age=3600", // a person's own files aren't left in a shared browser
           "Content-Length": reader.size,
         });
         if (req.method === "HEAD") return res.end();

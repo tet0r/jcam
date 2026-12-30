@@ -470,7 +470,21 @@ export async function startServer({
 
   // ---- request helpers ----
   const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json", ".css": "text/css", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2" };
-  const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+  const send = (res, code, body, type = "application/json") => {
+    const buf = Buffer.from(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    if (res.gz && buf.length > 8192) { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", "Content-Encoding": "gzip", Vary: "Accept-Encoding" }); return res.end(zlib.gzipSync(buf, { level: 6 })); }
+    res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(buf);
+  };
+  // Shared content that rarely changes: tagged, so a browser that already has it gets "not modified" instead of the whole thing.
+  // Never used for anyone's own data, which isn't kept in the browser at all.
+  const sendShared = (req, res, body) => {
+    const buf = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body)), gz = !!res.gz && buf.length > 8192;
+    const etag = `"${crypto.createHash("sha256").update(buf).digest("base64url").slice(0, 27)}${gz ? "-gz" : ""}"`, h = { "Cache-Control": "no-cache", ETag: etag, Vary: "Accept-Encoding" };
+    if (req.headers["if-none-match"] === etag) { res.writeHead(304, h); return res.end(); }
+    res.writeHead(200, { ...h, "Content-Type": "application/json", ...(gz ? { "Content-Encoding": "gzip" } : {}) }); res.end(gz ? zlib.gzipSync(buf, { level: 6 }) : buf);
+  };
+  const GZ_TYPES = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".txt"]), gzCache = new Map(); // app files, compressed once per version
+  const gzFile = async (file, etag) => { const c = gzCache.get(file); if (c && c.etag === etag) return c.buf; const buf = zlib.gzipSync(await fsp.readFile(file), { level: 9 }); if (gzCache.size > 300) gzCache.clear(); gzCache.set(file, { etag, buf }); return buf; };
   const readBody = (req, limit) => new Promise((ok, bad) => {
     const len = +req.headers["content-length"] || 0;
     if (len > limit) { bad(httpError(413, "Too large")); req.resume(); return; }
@@ -555,6 +569,7 @@ export async function startServer({
 
   const server = http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(BASE_HEADERS)) res.setHeader(k, v);
+    res.gz = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
     try {
       if (!hostOk(req)) return send(res, 421, allowedHosts.length ? "Unknown host" : "This server has no password, so it only answers to local addresses. Set JCAM_PASSWORD, or list this name in JCAM_ALLOWED_HOSTS.", "text/plain");
       const auth = checkAuth(req);
@@ -718,7 +733,7 @@ export async function startServer({
         if (!mayRead(cp)) return send(res, 403, { code: "forbidden", message: "That isn't yours." });
         const pre = cp + "/", depth = cp.split("/").length + 1;
         const out = Object.keys(docs).filter(k => k.startsWith(pre) && k.split("/").length === depth && !locked(docs[k])).sort().map(k => ({ id: k.slice(pre.length), data: docs[k] }));
-        return send(res, 200, out);
+        return cp.split("/")[0] === "data" ? send(res, 200, out) : sendShared(req, res, out); // shared lists (starters, editions) can be reused
       }
       if (p === "/api/events") {
         if (me) { const own = [...clients].filter(([, c]) => c.uid === me.id); if (own.length >= 20) hangUp(own[0][0]); } // one person can't use up every connection: their oldest makes way
@@ -861,10 +876,8 @@ export async function startServer({
         if (url.searchParams.get("refresh") === "1" || !resIndex) { try { await refreshResources(); } catch (e) { log("resources:", e.message); } }
         else if (old) refreshResources().catch(() => { }); // serve the cached copy, refresh in the background
         if (!resIndex) return send(res, 502, { code: "unavailable", message: "Couldn't reach the resource sites." });
-        if (!/\bgzip\b/.test(req.headers["accept-encoding"] || "")) return send(res, 200, resIndex);
-        if (!resGz) resGz = zlib.gzipSync(JSON.stringify(resIndex));
-        res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip", "Cache-Control": "no-store", Vary: "Accept-Encoding" });
-        return res.end(resGz);
+        if (!resGz) resGz = Buffer.from(JSON.stringify(resIndex)); // (the index as sent, made once)
+        return sendShared(req, res, resGz);
       }
       if (p === "/api/research/similar" && req.method === "POST") {
         if (!research) return send(res, 200, { state: "off", hits: [] }); researchUsed = true;
@@ -955,9 +968,13 @@ export async function startServer({
       try {
         const st = await fsp.stat(file);
         if (!st.isFile()) throw 0;
-        res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "Content-Length": st.size, "Cache-Control": "no-cache" });
+        const ext = path.extname(file), gz = res.gz && GZ_TYPES.has(ext) && st.size > 1024 && st.size < 20 * MB;
+        const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${gz ? "-gz" : ""}"`, h = { "Cache-Control": "no-cache", ETag: etag, Vary: "Accept-Encoding" }; // checked on each visit, sent again only when it changed
+        if (req.headers["if-none-match"] === etag) { res.writeHead(304, h); return res.end(); }
+        const body = gz ? await gzFile(file, etag) : null;
+        res.writeHead(200, { ...h, "Content-Type": MIME[ext] || "application/octet-stream", "Content-Length": body ? body.length : st.size, ...(body ? { "Content-Encoding": "gzip" } : {}) });
         if (req.method === "HEAD") return res.end();
-        return fs.createReadStream(file).pipe(res);
+        return body ? res.end(body) : fs.createReadStream(file).pipe(res);
       } catch { return send(res, 404, "not found", "text/plain"); }
     } catch (err) {
       const status = err && err.status;

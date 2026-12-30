@@ -66,6 +66,7 @@ export async function startServer({
   allowedHosts = (process.env.JCAM_ALLOWED_HOSTS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
   updateCheck = !/^(off|false|0|no)$/i.test(process.env.JCAM_UPDATE_CHECK || ""),
   resources = !/^(off|false|0|no)$/i.test(process.env.JCAM_RESOURCES || ""),
+  trustProxy = /^(on|true|1|yes)$/i.test(process.env.JCAM_TRUST_PROXY || ""), // behind a reverse proxy: visitors' addresses come from X-Forwarded-For
   meaning = !/^(off|false|0|no)$/i.test(process.env.JCAM_MEANING || ""), // meaning search for the Research box (a small model run here)
   aiUrls = { ...(process.env.OPENAI_BASE_URL ? { openai: process.env.OPENAI_BASE_URL } : {}), ...(process.env.GEMINI_BASE_URL ? { google: process.env.GEMINI_BASE_URL } : {}) }, // for a gateway or for testing
   token = "",          // desktop app: per-launch secret, required as a cookie on every request
@@ -514,7 +515,12 @@ export async function startServer({
   const aiRate = limiter(120, 10 * 60 * 1000);     // AI requests per account or address
   const aiBusy = new Map();                        // AI requests under way per account or address
   const aiKeyRate = limiter(30, 10 * 60 * 1000);   // API key changes per account or address
-  const ipOf = req => req.socket.remoteAddress || "?";
+  // Behind a reverse proxy (JCAM_TRUST_PROXY=1) every visitor would share the proxy's address, so take the
+  // address the proxy adds last to X-Forwarded-For. Only set it when nothing but the proxy can reach this port.
+  const ipOf = req => {
+    if (trustProxy) { const f = String(req.headers["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean).pop(); if (f && f.length <= 64 && /^[0-9a-fA-F:.]+$/.test(f)) return f; }
+    return req.socket.remoteAddress || "?";
+  };
   const authRate = limiter(30, 15 * 60 * 1000);   // sign-in, signup and reset attempts per address
   const codeRate = limiter(30, 15 * 60 * 1000);   // two-step codes per address (see accounts.js for the limit per account)
   const emailFail = limiter(10, 15 * 60 * 1000);  // wrong passwords per account

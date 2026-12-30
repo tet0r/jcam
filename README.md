@@ -132,6 +132,7 @@ If the key is missing or wrong, the server won't start rather than risk damaging
 | `TZ` | UTC | Time zone used for the daily counts in Statistics, e.g. `America/Los_Angeles` |
 | `JCAM_ACCOUNTS` | on | `off` turns user accounts off: one shared space, as before 1.4. Then protect it with `JCAM_PASSWORD`. |
 | `JCAM_ALLOWED_HOSTS` | – | Comma-separated host names the server answers to (e.g. `jcam.example.org`). Recommended behind a reverse proxy. With accounts off and no password, the server answers only to IP addresses and local names unless the name is listed here. |
+| `JCAM_TRUST_PROXY` | off | `1` behind a reverse proxy (Caddy, nginx, Traefik): each visitor's address is read from `X-Forwarded-For`, so sign-in limits apply per visitor instead of to the proxy. Only set it when nothing but the proxy can reach the app's port. |
 | `ANTHROPIC_API_KEY` | – | Only with `JCAM_ACCOUNTS=off` or in the desktop app: turns on Claude. Ignored on a server with accounts, where each person adds their own key in Settings. |
 | `JCAM_MODEL` | `claude-opus-5-5` | Claude model used unless a person chooses another in Settings |
 | `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `ANTHROPIC_BASE_URL` | – | Send AI requests through a gateway instead. It receives people's API keys and text. |

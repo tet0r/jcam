@@ -59,7 +59,8 @@ export function authGate(health) {
     else if (screen === "reset") h = `<h1>Choose a new password</h1>${notice}
       <form data-f="reset">${field("New password", "password", "password", 'autocomplete="new-password" required minlength="10"')}${field("New password again", "password2", "password", 'autocomplete="new-password" required')}${PW_HINT}<button class="btn pri">Save password</button></form><p class="small mute">This signs your account out on every other device.</p><p class="small"><a href="#forgot" data-go="forgot">Send me a new link</a> · <a href="#signin" data-go="signin">Sign in</a></p>`;
     else if (screen === "verify") h = `<h1>Confirming your email…</h1>${notice}${note ? back : ""}`;
-    box.innerHTML = `<div class="authcard"><div class="authbrand"><img src="icon.svg" alt="">Steward Helper</div>${h}</div>`;
+    const tour = ["signin", "signup", "forgot"].includes(screen) ? `<p class="small authtour">New here? <a href="tour.html">Take a quick tour of the features</a></p>` : "";
+    box.innerHTML = `<div class="authcard"><div class="authbrand"><img src="icon.svg" alt="">Steward Helper</div>${h}${tour}</div>`;
     const first = box.querySelector("input:not([value]), input[value='']") || box.querySelector("input");
     if (first) first.focus();
   };

@@ -686,7 +686,7 @@ function rankStarters(ctx, items, max, min) {
     return { x: it.x, score, why };
   }).filter(r => r.score >= min).sort((a, b) => b.score - a.score).slice(0, max);
 }
-const starterMatches = (ctx, max = 4) => rankStarters(ctx, starters.map(s => ({ x: s, title: s.title, body: s.text || "" })), max, 4.5);
+const starterMatches = (ctx, max = 4) => rankStarters(ctx, shownStarters().map(s => ({ x: s, title: s.title, body: s.text || "" })), max, 4.5);
 const resStarterMatches = (ctx, max = 5) => rankStarters(ctx, RES.all.filter(r => r.c === "starters").map(r => ({ x: r, title: r.t, body: [r.s, r.ss, r.g].filter(Boolean).join(" ") })), max, 6);
 function pickGrievance(p) {
   const list = GRV.all().sort((a, b) => b.updated - a.updated), ctx = matchCtx(p);
@@ -1040,7 +1040,7 @@ function trendList(r) {
     c => c.addEventListener("click", e => { const o = e.target.closest("[data-og]"); if (o) { closeModal(); openGrievance(o.dataset.og); } }));
 }
 // ---- automatic grievance numbers: a format like {YYYY}-{NNN}, kept with your account ----
-const GPREF = privateList("gprefs", () => { if (view === "griev" && !gCur) renderGriev(); });
+const GPREF = privateList("gprefs", () => { rebuildStarterDocs(); if (view === "griev" && !gCur) renderGriev(); });
 const gPrefs = () => GPREF.items.get("prefs") || { id: "prefs", fmt: "", auto: false, next: 1, year: new Date().getFullYear(), branch: "" };
 const fmtNumber = (fmt, n, y) => fmt.replace(/\{YYYY\}/g, y).replace(/\{YY\}/g, String(y).slice(2)).replace(/\{(N+)\}/g, (m, ns) => String(n).padStart(ns.length, "0"));
 function numberState() { const p = gPrefs(), y = new Date().getFullYear(); return /\{YY(YY)?\}/.test(p.fmt) && p.year !== y ? { ...p, year: y, next: 1 } : p; } // a new year starts over at 1
@@ -1050,6 +1050,7 @@ $("#gwrap").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.tpl) { newGrievance(b.dataset.tpl); renderGriev(); return; }
   if (b.dataset.st) { openStarter(b.dataset.st); return; }
+  if (b.hasAttribute("data-sthid")) { stShowHidden = !stShowHidden; $("#stlist").innerHTML = starterListHtml(); return; }
   if (b.dataset.ren) { renameGrievance(b.dataset.ren); return; }
   if (b.dataset.g) { gCur = b.dataset.g; LS.set("jcam.gCur", gCur); renderGriev(); window.scrollTo(0, 0); return; }
   if (b.dataset.gv) { gView = b.dataset.gv; LS.set("jcam.gView", gView); gMonth = null; renderGriev(); const on = $(`#gwrap [data-gv="${gView}"]`); if (on) on.focus(); const ev = { cal: "griev_month", people: "griev_members", trends: "griev_trends" }[gView]; if (ev) track(ev); return; }
@@ -1330,10 +1331,14 @@ $("#gwrap").addEventListener("input", e => { if (e.target.id === "memq") { memQ 
 $("#gwrap").addEventListener("input", e => { if (e.target.id === "gdq") { gDoneQ = e.target.value; const l = $("#gdlist"), tmp = document.createElement("div"); tmp.innerHTML = gDoneHtml(GRV.all()); l.replaceWith(tmp.querySelector("#gdlist")); } });
 
 // ---------- grievance starters (.docx uploads kept on the self-hosted server) ----------
-let starters = [], starterDocs = [], stQ = "";
+let starters = [], starterDocs = [], stQ = "", stShowHidden = false;
+// Starters each person has hidden from their own lists: kept with their grievance settings, so only they see the change.
+const hiddenSt = () => new Set((GPREF.items.get("sthide") || {}).ids || []);
+const shownStarters = () => { const h = hiddenSt(); return h.size ? starters.filter(s => !h.has(s.id)) : starters; };
+function setStarterHidden(id, on) { const h = hiddenSt(); if (on) h.add(id); else h.delete(id); GPREF.put({ id: "sthide", ids: [...h].filter(x => starters.some(s => s.id === x) || !starters.length) }); rebuildStarterDocs(); }
 function rebuildStarterDocs() {
   starterDocs = [];
-  for (const s of starters) {
+  for (const s of shownStarters()) {
     let buf = "", pi = 0;
     const flush = () => { if (buf) starterDocs.push({ src: "s", sid: s.id, title: s.title, pi: pi++, k: "s", t: buf, lt: buf.toLowerCase() }); buf = ""; };
     for (const para of (s.text || "").split(/\n\n/)) { if (buf && buf.length + para.length > 1200) flush(); buf += (buf ? "\n" : "") + para; }
@@ -1348,22 +1353,24 @@ function startersAttach() {
     if (view === "griev" && !gCur) { const l = $("#stlist"); if (l) { l.innerHTML = starterListHtml(); $("#stcount").textContent = starterCount(); } else renderGriev(); }
   }, () => { });
 }
-const starterCount = () => `${starters.length} on the server`;
+const starterCount = () => { const n = starters.length - shownStarters().length; return `${starters.length - n} on the server${n ? ` · ${n} hidden` : ""}`; };
 function starterListHtml() {
   const q = stQ.trim().toLowerCase();
-  const list = q ? starters.filter(s => s.title.toLowerCase().includes(q) || (s.text || "").toLowerCase().includes(q)) : starters;
+  const h = hiddenSt(), pool = stShowHidden ? starters : shownStarters();
+  const list = q ? pool.filter(s => s.title.toLowerCase().includes(q) || (s.text || "").toLowerCase().includes(q)) : pool;
+  const tog = h.size && starters.some(s => h.has(s.id)) ? `<button class="btn sm" data-sthid style="justify-self:start;margin-top:6px">${stShowHidden ? "Hide the hidden starters again" : `Show ${starters.filter(s => h.has(s.id)).length} hidden`}</button>` : "";
   if (!starters.length) return `<div class="empty">No starters yet. Upload your .docx grievance starters and they'll be kept on the server for everyone using it.</div>`;
-  if (!list.length) return `<div class="empty">No starters match.</div>`;
+  if (!list.length) return `<div class="empty">${q || !starters.length ? "No starters match." : "You've hidden all the starters."}</div>` + tog;
   return list.map(s => {
     const note = [q && !s.title.toLowerCase().includes(q) ? "text match" : "", s.bundled ? "" : [s.name && s.name !== s.title + ".docx" ? s.name : "", "added " + new Date(s.created).toLocaleDateString()].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
-    return `<button class="gitem match" data-st="${esc(s.id)}"><b>${esc(s.title)}</b>${note ? `<span class="mute small">${esc(note)}</span>` : ""}</button>`;
-  }).join("");
+    return `<button class="gitem match" data-st="${esc(s.id)}"><b>${esc(s.title)}${h.has(s.id) ? ` <span class="tag">Hidden</span>` : ""}</b>${note ? `<span class="mute small">${esc(note)}</span>` : ""}</button>`;
+  }).join("") + tog;
 }
 function startersHtml() {
   if (!SH) return `<h3>Grievance starters</h3><p class="mute small">Uploading .docx grievance starters needs the self-hosted server or the desktop app.</p>`;
   return `<div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0">Grievance starters <span class="mute small" style="font-weight:400" id="stcount">${starterCount()}</span></h3>
     ${S.canEdit !== false ? `<label class="btn">Upload .docx files<input type="file" id="stfile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label>` : ""}</div>
-    <p class="mute small">${S.canEdit !== false ? "Open a starter to read it, start a grievance from it, download or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped." : "Open a starter to read it, start a grievance from it, or download it."}</p>
+    <p class="mute small">${S.canEdit !== false ? "Open a starter to read it, start a grievance from it, download, hide or delete it. Your own uploads are added here too; any whose title or text matches a starter already here is skipped." : "Open a starter to read it, start a grievance from it, or download it. Hide the ones you don't need: they're hidden only for you."}</p>
     <input type="search" id="stq" placeholder="Search starters (title or text)" value="${esc(stQ)}" style="width:100%;margin-bottom:8px">
     <div class="list stlist" id="stlist">${starterListHtml()}</div>`;
 }
@@ -1444,9 +1451,10 @@ function openStarter(id) {
   const s = starters.find(x => x.id === id); if (!s) { toast("That starter is gone"); return; }
   modal(`<h3 style="margin-bottom:4px">${esc(s.title)}</h3><p class="mute small" style="margin-top:0">${esc(s.name || "")} · added ${new Date(s.created).toLocaleDateString()}${s.updated && s.updated !== s.created ? ` · updated ${new Date(s.updated).toLocaleDateString()}` : ""}</p>
     <div style="max-height:52vh;overflow:auto;white-space:pre-wrap;font:16px/1.6 var(--serif);background:var(--panel);border-radius:10px;padding:16px">${esc(s.text || "")}</div>
-    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}${S.canEdit !== false ? `<button class="btn" data-del>Delete from server</button>` : ""}<button class="btn" data-close>Close</button></div>`, c => {
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-new>Start a grievance from this</button><button class="btn" data-cp>Copy text</button>${s.file ? `<a class="btn" href="_blob/${esc(s.file)}" download style="text-decoration:none">Download .docx</a>` : ""}<button class="btn" data-hide>${hiddenSt().has(s.id) ? "Unhide" : "Hide"}</button>${S.canEdit === true ? `<button class="btn" data-del>Delete from server</button>` : ""}<button class="btn" data-close>Close</button></div>`, c => {
     c.querySelector("[data-new]").onclick = () => { const g = grievanceFromStarter(s); closeModal(); openGrievance(g.id); toast("Draft started from the starter"); };
     c.querySelector("[data-cp]").onclick = () => copy(s.text || "");
+    c.querySelector("[data-hide]").onclick = () => { const on = !hiddenSt().has(s.id); setStarterHidden(s.id, on); closeModal(); toast(on ? "Hidden. Only you see this change." : "Unhidden"); if (view === "griev" && !gCur) renderGriev(); };
     if (c.querySelector("[data-del]")) c.querySelector("[data-del]").onclick = () => modal(`<h3>Delete “${esc(s.title)}” from the server?</h3><p>This removes the starter and its stored .docx for everyone using this server. Drafts already started from it are kept. Backups made earlier still contain it.</p><div class="row"><button class="btn pri" data-yes>Delete</button><button class="btn" data-close>Cancel</button></div>`, c2 => c2.querySelector("[data-yes]").onclick = async () => {
       const r = await shFetch("api/starters/" + encodeURIComponent(s.id), { method: "DELETE" }).catch(() => null);
       if (!r || !r.ok) { toast("Couldn't delete it"); return; }

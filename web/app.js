@@ -856,7 +856,7 @@ const gHead = () => `<div class="phead"><h2>Grievances</h2><div class="row">${gT
 function pickNew() { // start from a template or a starter, whichever fits
   const row = (a, id, name, sub) => `<button class="gitem match" ${a}="${esc(id)}"><b>${esc(name)}</b>${sub ? `<span class="mute small">${esc(sub)}</span>` : ""}</button>`;
   const html = q => {
-    const has = t => q.toLowerCase().split(/\s+/).every(w => t.toLowerCase().includes(w)), t = TEMPLATES.filter(x => has(x.name + " article " + x.refs.join(" "))), st = starters.filter(x => has(x.title));
+    const has = t => q.toLowerCase().split(/\s+/).every(w => t.toLowerCase().includes(w)), t = TEMPLATES.filter(x => has(x.name + " article " + x.refs.join(" "))), st = shownStarters().filter(x => has(x.title));
     return (t.length ? `<h4>Templates <span class="mute small" style="font-weight:400">with an issue, remedy and checklist</span></h4><div class="list">${t.map(x => row("data-nt", x.id, x.name, x.refs.length ? "Art. " + x.refs.join(", ") : "")).join("")}</div>` : "") +
       (st.length ? `<h4>Grievance starters <span class="mute small" style="font-weight:400">ready-made write-ups</span></h4><div class="list">${st.map(x => row("data-ns", x.id, x.title)).join("")}</div>` : "") || `<div class="empty">Nothing matches. Try “blank” to start from scratch.</div>`;
   };
@@ -1624,7 +1624,7 @@ async function runResearch(text, { ai = false } = {}) {
     const sem = h.s;
     if (h.k === "j") { const d = IX.docs.find(x => x.ci === h.ci && x.bi === h.bi); if (!d || !d.t.startsWith(h.p) || ED.chapters[d.ci].kind === "index") continue; const k = rsKey(d); const e = o.kw.get(k) || { d, kw: 0, sem: 0 }; e.sem = Math.max(e.sem, sem); o.kw.set(k, e); }
     if (h.k === "r") { const x = RES.all.find(y => y.c === h.c && y.u === h.u && (y.d || "").startsWith(h.p)); if (!x) continue; const e = o.res.get(x) || { x, kw: 0, sem: 0 }; e.sem = Math.max(e.sem, sem); o.res.set(x, e); }
-    if (h.k === "s") { const s = starters.find(y => y.id === h.id); if (!s) continue; const e = o.sts.find(y => y.s === s); if (e) e.sem = Math.max(e.sem, sem); else o.sts.push({ s, kw: 0, sem, why: [] }); }
+    if (h.k === "s") { const s = shownStarters().find(y => y.id === h.id); if (!s) continue; const e = o.sts.find(y => y.s === s); if (e) e.sem = Math.max(e.sem, sem); else o.sts.push({ s, kw: 0, sem, why: [] }); }
   }
   drawResearch();
   if (ai) aiResearch(); // Enhanced Search: the AI's analysis as well
@@ -1642,7 +1642,7 @@ function drawResearch() {
   o.pass = pass;
   const jc = ranked.filter(e => e.d.src === "j"), mn = ranked.filter(e => e.d.src === "m"), lm = ranked.filter(e => e.d.src === "l");
   const res = rsRank([...o.res.values()]), mrs = res.filter(e => MRS_COLLS.has(e.x.c)), other = res.filter(e => !MRS_COLLS.has(e.x.c));
-  const sts = rsRank(o.sts.filter(e => e.sem >= 0.33 || e.kw >= 6 && e.why.some(w => !/^cites Article \d+$/.test(w)))).slice(0, 5); // only starters that really fit: citing a whole Article isn't enough
+  const hid = hiddenSt(), sts = rsRank(o.sts.filter(e => !hid.has(e.s.id) && (e.sem >= 0.33 || e.kw >= 6 && e.why.some(w => !/^cites Article \d+$/.test(w))))).slice(0, 5); // only starters that really fit: citing a whole Article isn't enough
   const tpls = [...new Set(o.topics.map(t => t.topic.tpl).filter(Boolean))].map(id => TEMPLATES.find(t => t.id === id)).filter(Boolean);
   const refLink = r => { const [a, ...s] = r.split("."); const id = s.length ? resolveRef(a, s[0], s.slice(1).map(x => "." + x).join("").toUpperCase()) : "a" + a; return id ? `<a href="#${esc(id)}">Article ${esc(r)}</a>` : `Article ${esc(r)}`; };
   const m = o.meaning, mNote = !SH ? "" : !m ? "" : m.state === "loading" ? "Adding meaning matches…" : m.state === "off" ? "" : m.state === "error" ? "Meaning search isn't available right now; these are keyword matches." :

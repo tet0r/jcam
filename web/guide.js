@@ -103,6 +103,9 @@ export function guideTopics(c) {
       <li><b>Start blank</b> gives you an empty one.</li>
     </ul>
     ${shot("griev-new", "The New grievance window with a search box, templates and starters", "Search the templates and starters together.")}
+    ${c.desktop || c.server ? `<h3>Hide the starters you don't need</h3>
+    <p>The <b>Grievance starters</b> box on the <b>Grievances</b> page lists them all. Open one you'll never use and press <b>Hide</b>.${c.accounts ? " It's hidden only for you: everyone else still sees it." : ""}</p>
+    <p>A hidden starter is left out of your starters list, your search results and the starters suggested for a grievance. To get one back, press <b>Show hidden</b> under the list, open it and press <b>Unhide</b>.</p>` : ""}
     <h3>Start from a passage</h3>
     <p>Press <b>+ Grievance</b> on any paragraph while reading or searching. It suggests starters that match the passage and cites it for you. You can also add it to a grievance you already have open.</p>
     ${shot("griev-pick", "The window that adds a passage to a grievance, with matching starters", "Adding a passage to a grievance.")}

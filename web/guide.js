@@ -250,7 +250,7 @@ export function guideTopics(c) {
   add("manuals", "Manuals (ELM, M-39, M-41)", `
     <p>The <b>Manuals</b> tab adds the ELM, M-39 and M-41 next to the JCAM. ${c.accounts ? "If a manual isn't there yet, it hasn't been added to the server." : "Load each one once from that tab."} Once a manual is loaded:</p>
     <ul>
-      <li>pick it from the book menu above the article list to read it,</li>
+      <li>pick it from the book menu to read it. The menu is always in view on the <b>Read</b> tab: above the article list, or in the top bar on a phone,</li>
       <li>references such as “ELM 513.361” or “M-39 Section 242” in the JCAM open the right section,</li>
       <li>search covers it too. The <b>Manuals</b> tab of the results lets you pick one manual.</li>
     </ul>

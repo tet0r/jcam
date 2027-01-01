@@ -123,11 +123,10 @@ function manRef(key, num) { // most specific section that exists: 513.361 -> 513
 }
 const manChLabel = c => c.num ? `Chapter ${c.num}` : c.title;
 const manEdLabel = k => { const M = MAN[k]; return M ? `${M.info.short}${M.ed.edition ? " (" + M.ed.edition + ")" : ""}` : (manInfo(k) || {}).short || k; };
-function renderBookPicker() {
-  const s = $("#book"); if (!s) return;
+function renderBookPicker() { // above the article list, and in the top bar on phones, where that list is a drawer
   const loaded = MANUALS.filter(m => MAN[m.key]);
-  s.innerHTML = `<option value="jcam">${esc(ED && ED.title ? ED.title : "JCAM")}</option>` + loaded.map(m => `<option value="${m.key}">${esc(m.short)} — ${esc(m.title)}</option>`).join("") + `<option value="add">${loaded.length === MANUALS.length ? "Manage manuals…" : "+ Add the ELM, M-39, M-41…"}</option>`;
-  s.value = BOOK;
+  const html = `<option value="jcam">${esc(ED && ED.title ? ED.title : "JCAM")}</option>` + loaded.map(m => `<option value="${m.key}">${esc(m.short)} — ${esc(m.title)}</option>`).join("") + `<option value="add">${loaded.length === MANUALS.length ? "Manage manuals…" : "+ Add the ELM, M-39, M-41…"}</option>`;
+  for (const s of document.querySelectorAll(".bookpick")) { s.innerHTML = html; s.value = BOOK; }
 }
 
 function prepare(ed) {
@@ -187,7 +186,7 @@ function renderRail() {
   $("#chlist").innerHTML = out.join("") || `<p class="mute small" style="padding:0 14px">No match.</p>`;
 }
 $("#railq").addEventListener("input", renderRail);
-$("#book").addEventListener("change", e => {
+for (const s of document.querySelectorAll(".bookpick")) s.addEventListener("change", e => {
   const v = e.target.value;
   if (v === "add") { e.target.value = BOOK; location.hash = "manuals"; return; }
   location.hash = v === "jcam" ? LS.get("jcam.lastCh", "a1") : `m/${v}/${LS.get("jcam.lastCh." + v, "")}`;
